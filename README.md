@@ -1,3 +1,5 @@
+**English** | [Čeština](README.cs.md)
+
 # Growatt MOD/MID Modbus TCP for Home Assistant
 
 Local Home Assistant integration for **Growatt MOD / MID TL3-XH three-phase hybrid inverters**. It polls the inverter over **Modbus TCP** and exposes PV, grid, load and battery data as sensors, plus a small set of writable settings — no cloud and no Growatt account involved.

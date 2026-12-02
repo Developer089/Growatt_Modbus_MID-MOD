@@ -32,4 +32,4 @@ This integration is free and open source. If it saves you time, you can [buy me 
 
 ---
 
-Full entity list, options, services and troubleshooting: [README](https://github.com/Developer089/Growatt_Modbus_MID-MOD).
+Full entity list, options, services and troubleshooting: [README](https://github.com/Developer089/Growatt_Modbus_MID-MOD). The README is also available in Czech: [README.cs.md](https://github.com/Developer089/Growatt_Modbus_MID-MOD/blob/main/README.cs.md) (česká verze).
