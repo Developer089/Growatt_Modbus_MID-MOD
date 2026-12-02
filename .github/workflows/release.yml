@@ -1,27 +1,41 @@
 name: Release
 
+# Builds the asset HACS downloads. hacs.json has "zip_release": true and
+# "filename": "growatt_modbus.zip", so every published release needs this file.
+# The archive holds the *contents* of custom_components/growatt_modbus (manifest.json
+# at the top level), which is the layout HACS expects for zip releases.
+
 on:
-  push:
-    tags:
-      - "v*"
+  release:
+    types: [published]
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build release asset
+  release-zip:
+    name: Build and attach release asset
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build HACS zip
+      - name: Check that the tag matches the manifest version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          mkdir -p dist
-          zip -r dist/growatt_modbus.zip custom_components/growatt_modbus
+          version="$(jq -r .version custom_components/growatt_modbus/manifest.json)"
+          if [ "${TAG#v}" != "$version" ]; then
+            echo "::error::Release tag $TAG does not match manifest version $version"
+            exit 1
+          fi
 
-      - name: Publish release asset
+      - name: Create ZIP archive
+        run: |
+          cd custom_components/growatt_modbus
+          zip -r "$GITHUB_WORKSPACE/growatt_modbus.zip" . -x "__pycache__/*" "*.pyc"
+
+      - name: Attach ZIP to release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/growatt_modbus.zip
+          files: growatt_modbus.zip

@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE / tools
+.idea/
+.vscode/
+.claude/
+
+# Third-party protocol documentation (copyrighted, not redistributable here)
+AppNote_Growatt_WIT-Modbus-RTU-Protocol-II-*.pdf
