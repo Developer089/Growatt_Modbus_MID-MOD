@@ -1170,6 +1170,20 @@ sensors:
   scale: 1
   entity_category: diagnostic
 
+# Active priority as the inverter reports it (Protocol II V1.39 p95, input 3144 "Priority").
+# Unverified on real hardware: an unexpected raw value is shown as the number.
+- name: Active Priority
+  unique_id: active_priority
+  register_type: input
+  address: 3144
+  count: 1
+  scale: 1
+  entity_category: diagnostic
+  options:
+    0: Load First
+    1: Battery First
+    2: Grid First
+
 - name: Firmware Version
   unique_id: firmware_version
   register_type: holding
@@ -1258,6 +1272,82 @@ controls:
   register_type: holding
   address: 3036
   min: 0
+  max: 100
+  step: 1
+  unit_of_measurement: "%"
+  mode: slider
+  optimistic: true
+  write_factor: 1
+  entity_category: config
+
+# --- Battery charge / discharge limits (holding, FC03 read / FC06 write) ---
+# Each number gets an automatic read-back sensor (rb_<unique_id>), so it shows the value
+# stored in the inverter.
+- type: number
+  name: "Charge Stop SOC"
+  unique_id: charge_stop_soc
+  register_type: holding
+  address: 3048            # V1.39 p47 "wBatFirst stop SOC"
+  min: 1
+  max: 100
+  step: 1
+  unit_of_measurement: "%"
+  mode: slider
+  optimistic: true
+  write_factor: 1
+  entity_category: config
+
+# 3311 / 3312 are not in the public protocol V1.39 (taken from other community
+# integrations); older firmware may not have them.
+- type: number
+  name: "Charge Stop SOC from Grid"
+  unique_id: charge_stop_soc_from_grid
+  register_type: holding
+  address: 3312
+  min: 0
+  max: 100
+  step: 1
+  unit_of_measurement: "%"
+  mode: slider
+  optimistic: true
+  write_factor: 1
+  entity_category: config
+
+- type: number
+  name: "Max Charge Power from Grid"
+  unique_id: max_charge_power_from_grid
+  register_type: holding
+  address: 3311            # 0.1 kW per count; 65535 = never configured -> shown as unknown
+  min: 0
+  max: 30
+  step: 0.1
+  unit_of_measurement: "kW"
+  mode: box
+  optimistic: true
+  write_factor: 10
+  read_factor: 0.1
+  entity_category: config
+
+- type: number
+  name: "Discharge Stop SOC (off-grid)"
+  unique_id: discharge_stop_soc_off_grid
+  register_type: holding
+  address: 3037            # V1.39 p46 "GridFirstStopSOC"
+  min: 1
+  max: 100
+  step: 1
+  unit_of_measurement: "%"
+  mode: slider
+  optimistic: true
+  write_factor: 1
+  entity_category: config
+
+- type: number
+  name: "Discharge Stop SOC (on-grid)"
+  unique_id: discharge_stop_soc_on_grid
+  register_type: holding
+  address: 3067            # V1.39 p48 "OnGridGridFirstStopSOC"
+  min: 1
   max: 100
   step: 1
   unit_of_measurement: "%"

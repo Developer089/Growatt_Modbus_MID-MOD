@@ -84,6 +84,11 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._optimistic: Dict[str, tuple[Any, float]] = {}  # uid -> (value, timestamp)
         self._optimistic_ttl = 5.0  # seconds
         self._hold_cache: Dict[str, Any] = {}
+        # Read windows that keep failing while the rest of the cycle works (registers this
+        # firmware does not have) are retried only now and then: key -> [failures, retry_at].
+        self._window_fail: Dict[tuple, list] = {}
+        self._window_fail_limit = 3
+        self._window_retry_s = 300.0
         self._hold_regs_by_addr: DefaultDict[int, List[RegisterDef]] = defaultdict(list)
         for r in self._registers:
             if r.register_type == "holding":
@@ -119,6 +124,7 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         async with self._lock:
             try:
                 result: dict[str, Any] = {}
+                self._cycle_failed: list[tuple] = []; self._cycle_ok: list[tuple] = []
                 inputs = [r for r in self._registers if r.register_type == "input"]
                 holdings = [r for r in self._registers if r.register_type == "holding"]
 
@@ -129,6 +135,12 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self._hold_cache[r.unique_id] = result.get(r.unique_id)
                 if inputs:
                     await self._read_grouped(inputs, result, self._read_input)
+
+                # One unreadable window must not take the others down, but if nothing at all
+                # could be read the inverter is not answering: fail the update.
+                if self._registers and not self._cycle_ok:
+                    raise UpdateFailed("no register could be read")
+                self._note_window_results()
 
                 # Optimistic hold: override with written values for TTL period
                 now = time.monotonic()
@@ -159,8 +171,32 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else: await self._read_window(fn, out, start, end, acc); start=r.address; end=r.address+r.count; acc=[r]
         if start is not None: await self._read_window(fn, out, start, end, acc)
 
+    def _note_window_results(self) -> None:
+        """Bookkeeping after a cycle in which at least one window answered."""
+        for key in self._cycle_ok:
+            self._window_fail.pop(key, None)
+        for key in self._cycle_failed:
+            st = self._window_fail.setdefault(key, [0, 0.0]); st[0] += 1
+            if st[0] >= self._window_fail_limit:
+                if st[0] == self._window_fail_limit:
+                    _LOGGER.warning("Registers %s %s-%s cannot be read (not supported by this firmware?); retrying every %s s",
+                                    key[0], key[1], key[2] - 1, int(self._window_retry_s))
+                st[1] = time.monotonic() + self._window_retry_s
+
     async def _read_window(self, fn, out, start, end, regs):
-        raw = await fn(start, end-start)
+        key = (regs[0].register_type, start, end)
+        st = self._window_fail.get(key)
+        if st and st[0] >= self._window_fail_limit and time.monotonic() < st[1]:
+            for r in regs: out[r.unique_id] = None
+            return
+        try:
+            raw = await fn(start, end-start)
+        except Exception as err:
+            # Timeout or broken connection on this window: the following windows reconnect via
+            # _ensure_client; the cycle only fails if none of them gets an answer.
+            _LOGGER.debug("Reading %s registers %s-%s failed: %s", key[0], start, end - 1, err)
+            raw = None
+        (self._cycle_ok if raw else self._cycle_failed).append(key)
         for r in regs:
             val=None
             if raw:
