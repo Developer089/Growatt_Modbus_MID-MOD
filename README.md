@@ -1,1 +1,258 @@
-# Growatt_Modbus_MID-MOD
+# Growatt MOD/MID Modbus TCP for Home Assistant
+
+Local Home Assistant integration for **Growatt MOD / MID TL3-XH three-phase hybrid inverters**. It polls the inverter over **Modbus TCP** and exposes PV, grid, load and battery data as sensors, plus a small set of writable settings — no cloud and no Growatt account involved.
+
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
+[![Integration](https://img.shields.io/badge/type-local__polling-brightgreen.svg)](#)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00.svg?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/developer089)
+
+> This is a **custom repository**. It is not in the default catalog, so you add it by link — see [Installation](#installation).
+
+---
+
+## Features
+
+- 100% **local polling** over Modbus TCP — nothing leaves your network.
+- **Config flow** with a connection test: device name, host, port, Modbus unit ID and scan interval. No YAML needed.
+- **Sensors** for PV strings, grid import/export, load, battery power and energy counters (usable in the Energy dashboard), BMS data and per-module data for up to six battery modules.
+- **Controls** as native entities: grid charge, export limit mode and rate, battery charge/discharge power, period mode.
+- Driven by a human-readable **YAML register map** that you can replace with your own.
+- Low-level **services** to write any holding register.
+- **Diagnostics** download for bug reports (the host address is redacted).
+- Several inverters can be added side by side; each gets its own device.
+
+## Supported inverters
+
+| Inverter | Status |
+|----------|--------|
+| Growatt **MOD 20KTL3-XH** with **APX** battery | Tested — this is the hardware the integration is developed on. |
+| Other models of the Growatt **MOD / MID TL3-XH** family | **Not tested.** They are the intended target of the register map, so they may work as is or need adjustments in a custom map. Reports are welcome. |
+
+Other Growatt series (SPH, MIN/TL-XH, SPF, …) are not covered by the bundled register map.
+
+You need a Modbus TCP path to the inverter's RS485 Modbus port, typically an RS485-to-Ethernet/Wi-Fi gateway.
+
+---
+
+## Installation
+
+### Home Assistant 2026.11 and newer — Marketplace
+
+Home Assistant 2026.11 replaced HACS with the built-in **Marketplace**.
+
+1. Go to **Settings ▸ Marketplace** (administrators only).
+2. Select **Add from link** and enter `https://github.com/Developer089/Growatt_Modbus_MID-MOD`. If it asks for a **Type**, choose **Integration**.
+3. Open the repository page and select **Install**.
+4. **Restart Home Assistant.**
+5. Go to **Settings ▸ Devices & Services ▸ Add Integration** and search for **Growatt MOD/MID Modbus TCP**.
+
+### Home Assistant before 2026.11 — HACS (custom repository)
+
+1. In Home Assistant open **HACS**.
+2. Open the top-right menu **⋮ → Custom repositories**.
+3. Add the repository URL `https://github.com/Developer089/Growatt_Modbus_MID-MOD` and choose the category **Integration**.
+4. Find **Growatt MOD/MID Modbus TCP** in the list and select **Download**.
+5. **Restart Home Assistant.**
+6. Go to **Settings ▸ Devices & Services ▸ Add Integration** and search for **Growatt MOD/MID Modbus TCP**.
+
+Requires Home Assistant **2024.11** or newer.
+
+### Manual installation
+
+1. Copy the folder `custom_components/growatt_modbus` from this repository into your Home Assistant configuration directory, so that you end up with `/config/custom_components/growatt_modbus/`.
+2. **Restart Home Assistant.**
+3. Add the integration via **Settings ▸ Devices & Services ▸ Add Integration → "Growatt MOD/MID Modbus TCP"**.
+
+`pymodbus` is installed automatically by Home Assistant from the manifest.
+
+---
+
+## Configuration
+
+### Setup form
+
+| Field | Default | Notes |
+|-------|---------|-------|
+| **Device name** | `Growatt` | Name of the device in Home Assistant; entity names are prefixed with it. Use different names when you add several inverters. |
+| **Host (IP address)** | — | IP address or host name of the Modbus TCP gateway. |
+| **Port** | `502` | TCP port of the gateway. |
+| **Unit ID** | `1` | Modbus slave address of the inverter (0–247). |
+| **Scan interval (ms)** | `10000` | How often all registers are read, **50–20000 ms**. |
+| **YAML map path** | `EMBEDDED` | Leave as is to use the bundled map, or enter the path of your own map — see [Custom register map](#custom-register-map). |
+
+On submit the integration connects and reads one input register. *Cannot connect* means the TCP connection failed (host/port); *no response* means the gateway answered but the inverter did not (unit ID, wiring).
+
+### Options
+
+Open the integration and select **Configure**. The entry reloads when you save.
+
+| Option | Default | Notes |
+|--------|---------|-------|
+| **Scan interval (ms)** | `10000` | 50–20000 ms. |
+| **Transport** | `tcp` | `tcp` is standard Modbus TCP. `rtutcp` (RTU frames over a raw TCP socket) is experimental and has not been tested with current `pymodbus` releases. |
+| **Address offset** | `0` | Subtracted from every register address before it is sent, for gateways that shift the map. |
+| **Baud rate / bits per byte / parity / stop bits** | `9600` / `8` / `N` / `1` | Only used by the `rtutcp` transport. |
+
+### Upgrading from older versions
+
+Entries created by earlier versions keep working without being re-added: an old `scan_interval` in seconds is converted to milliseconds (and limited to 20 s), and an entry without a device name is shown as `Growatt`. Entity unique IDs are unchanged.
+
+### How polling works
+
+Every cycle reads all holding and input registers of the map, grouped into as few requests as possible. A very short scan interval means a lot of traffic on the RS485 bus; a few seconds is plenty for most uses. After a write, the written value is shown for 5 seconds before the value read back from the inverter takes over again.
+
+---
+
+## Entities
+
+The list below is what the bundled `map.yaml` creates: 106 sensors and 6 controls.
+
+### Sensors
+
+| Area | Entities |
+|------|----------|
+| PV | PV1 / PV2 Voltage, Current and Power; PV Input Power |
+| Grid | Power From Grid, Power To Grid |
+| Load | Load Power |
+| Battery | Battery SOC, Battery Charge Power, Battery Discharge Power |
+| Energy — today | Today User Consumption, Energy Of User Load Today, Energy To Grid Today, Battery Charge Today, Battery Discharge Today, Energy From AC Charge Today |
+| Energy — total | Generate Energy Total, PV Energy Total, Energy Of User Load Total, Energy To User Load Total, Energy To Grid Total, Battery Charge Total, Battery Discharge Total, Energy From AC Charge Total, Energy Of System Output |
+| BMS | BMS Status, BMS SOC, BMS State Of Health, BMS Battery Voltage / Current / Temperature, BMS Max Charge / Discharge Current, BMS Charge / Discharge Voltage Limit, BMS Cell Voltage Max / Min, BMS Cycle Count, Battery Load Voltage |
+| Battery modules 1–6 | For each module: State, SOC, SOH, Voltage, Current, Power, Cell Voltage Max / Min, Max / Min Temperature |
+| Diagnostic | Work Mode, Firmware Version, Export Limit Mode (read), Export Power Rate (read) |
+
+Entities for six battery modules are always created; disable the ones for modules you do not have. The read-back sensors that back the controls (`Export … (read)` and the automatically added `RB …` sensors) are **disabled by default**.
+
+### Controls
+
+| Type | Entity | Register | Values |
+|------|--------|----------|--------|
+| Switch | Grid Charge | holding 3049 | on / off |
+| Select | Export Limit Mode | holding 122 | Disabled, Smartmeter, CT clamp |
+| Number | Export Power Rate | holding 123 | −100 … 100 %, step 0.1 |
+| Number | Battery Charge Power | holding 3047 | 0 … 100 % |
+| Number | Battery Discharge Power | holding 3036 | 0 … 100 % |
+| Select | Period Mode | holding 3038–3039 (32-bit) | Load priority, Battery priority, Grid priority |
+
+All controls are in the **Configuration** category of the device.
+
+> **Writable settings are stored in the inverter's EEPROM**, which has a limited number of write cycles. Change them when something really changes — do **not** write them from an automation that runs in a tight loop (for example on every power reading). The same applies to the write services below.
+
+> Controls write directly to the inverter's settings. Check a value before you change it.
+
+## Battery charging from the grid
+
+<!-- BATTERY-CHARGING-FROM-GRID:START -->
+_To be documented._
+<!-- BATTERY-CHARGING-FROM-GRID:END -->
+
+---
+
+## Custom register map
+
+The integration is driven by a YAML map. To use your own instead of the bundled one:
+
+1. Copy `custom_components/growatt_modbus/map.yaml` to a place that survives updates, for example `/config/growatt_modbus_map.yaml`, and edit it.
+2. Enter that path in the **YAML map path** field when you add the integration.
+
+Things to know:
+
+- The custom map **replaces** the bundled map completely; the two are not merged.
+- The path is set when the entry is created and is not part of the options. After editing the file, reload the integration.
+- If the file does not exist, the bundled map is used and a warning is logged.
+- Keep the `unique_id` of an entry stable — it identifies the entity in Home Assistant.
+
+A map has two lists:
+
+```yaml
+sensors:
+  - name: Battery SOC
+    unique_id: battery_soc
+    register_type: input        # input or holding
+    address: 3171
+    count: 1                    # 1 = 16-bit, 2 = 32-bit (high word first)
+    scale: 1
+    unit_of_measurement: "%"
+    device_class: battery
+    state_class: measurement
+    signed: false
+    # optional: mask: 0xFF                 bit mask applied before sign and scale
+    # optional: options: {0: "Standby"}    value-to-text mapping
+    # optional: entity_category: diagnostic
+
+controls:
+  - type: number                # switch, select, number, number32 or select32
+    name: "Battery Charge Power"
+    unique_id: battery_charge_power
+    register_type: holding
+    address: 3047
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    write_factor: 1             # value written = entity value × write_factor
+    entity_category: config
+    # optional: read_unique_id: <sensor unique_id>   sensor that reports the current value
+```
+
+A control on a holding register without `read_unique_id` automatically gets a hidden read-back sensor (`rb_<unique_id>`), so it shows the value stored in the inverter.
+
+The service `growatt_modbus.log_mapping` writes the map that is actually in use to the log at `info` level (enable it with the logger configuration under [Troubleshooting](#troubleshooting)).
+
+---
+
+## Services
+
+| Service | Fields | What it does |
+|---------|--------|--------------|
+| `growatt_modbus.write_register` | `address`, `value` (0–65535) | Writes one holding register (function code 06). |
+| `growatt_modbus.write_registers` | `address`, `values` (list) | Writes consecutive holding registers (function code 16). |
+| `growatt_modbus.write_u32` | `address`, `value` (0–4294967295), `word_order` (`high_low` default, or `low_high`) | Writes a 32-bit value into two registers. |
+| `growatt_modbus.log_mapping` | — | Logs the path of the active map and the resulting sensors and controls (log level `info`). |
+
+Addresses are the register numbers from the protocol document; the address offset from the options is applied for you.
+
+```yaml
+action: growatt_modbus.write_register
+data:
+  address: 3047
+  value: 50
+```
+
+With **more than one inverter** configured, the services are not addressed to a particular inverter: they act on the entry that was loaded last. Use the entities when you need to target a specific inverter.
+
+The EEPROM warning above applies to these services as well.
+
+---
+
+## Troubleshooting
+
+- **"Cannot connect" in the setup form** — check the IP address and port of the gateway and that Home Assistant can reach it. Many gateways accept only one TCP client at a time, so stop other Modbus pollers first.
+- **"Connected, but no response"** — the gateway is reachable but the inverter does not answer: check the unit ID, the RS485 wiring (A/B swapped) and the serial settings of the gateway.
+- **Entities are unavailable** — the last poll failed. The integration reconnects on its own at the next cycle; look in the log for the reason.
+- **Values look shifted or wrong** — the gateway may shift addresses; try the **address offset** option. For an inverter other than the tested one, a register may differ — adjust it in a [custom register map](#custom-register-map).
+- **A control jumps back after a change** — the inverter rejected the value or reports a different one. The value read back from the inverter wins 5 seconds after the write; rejected writes are logged as warnings.
+- **Bus errors with a short scan interval** — raise the scan interval.
+
+Debug logging:
+
+```yaml
+logger:
+  logs:
+    custom_components.growatt_modbus: debug
+    pymodbus: debug
+```
+
+When you open an [issue](https://github.com/Developer089/Growatt_Modbus_MID-MOD/issues), attach the diagnostics file (**Settings ▸ Devices & Services ▸ the integration ▸ ⋮ ▸ Download diagnostics**) and say which inverter and battery you have.
+
+---
+
+## Licence
+
+[MIT](LICENSE). This project is not affiliated with or endorsed by Growatt; the name is used only to say which inverters the integration talks to.
+
+## Support
+
+This integration is free and open source. If it saves you time, you can buy me a coffee — entirely optional.
+
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00.svg?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/developer089)
