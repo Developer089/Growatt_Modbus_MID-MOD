@@ -3,16 +3,22 @@
   "config": {
     "step": {
       "user": {
-        "title": "Připojit Growatt MOD/MID Modbus TCP",
-        "description": "Zadejte údaje pro připojení přes Modbus TCP. Mapu registrů můžete uložit do souboru /config/growatt_modbus_map.yaml.",
+        "title": "Připojit Growatt MOD/MID přes Modbus TCP",
+        "description": "Zadejte údaje pro připojení přes Modbus TCP. Chcete-li použít vlastní mapu registrů, uložte ji například jako /config/growatt_modbus_map.yaml a tuto cestu zadejte níže.",
         "data": {
-          "host": "Host",
+          "device_name": "Název zařízení",
+          "host": "Host (IP adresa)",
           "port": "Port",
-          "scan_interval": "Interval čtení (s)",
-          "unit_id": "Unit ID",
-          "mapping_path": "Cesta k YAML mapě (volitelně)"
+          "scan_interval_ms": "Interval čtení (ms)",
+          "unit_id": "Unit ID (adresa Modbus zařízení)",
+          "mapping_path": "Cesta k YAML mapě (volitelné)"
         }
       }
+    },
+    "error": {
+      "cannot_connect": "Nelze se připojit k měniči. Zkontrolujte adresu a port.",
+      "no_response": "Připojeno, ale toto Unit ID neodpovídá. Zkontrolujte Unit ID.",
+      "invalid_input": "Neplatné vstupní hodnoty."
     }
   },
   "options": {
@@ -20,15 +26,18 @@
       "init": {
         "title": "Možnosti",
         "data": {
-          "scan_interval": "Interval čtení (s)",
-          "transport": "Transport",
-          "address_offset": "Adresní offset",
-          "baudrate": "Baudrate",
-          "bytesize": "Bits na bajt",
+          "scan_interval_ms": "Interval čtení (ms)",
+          "transport": "Typ přenosu",
+          "address_offset": "Posun adres",
+          "baudrate": "Přenosová rychlost",
+          "bytesize": "Bitů na bajt",
           "parity": "Parita",
           "stopbits": "Stop bity"
         }
       }
+    },
+    "error": {
+      "invalid_input": "Neplatné vstupní hodnoty."
     }
   }
 }

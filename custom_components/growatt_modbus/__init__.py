@@ -4,17 +4,21 @@ import logging
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform, CONF_HOST, CONF_PORT
+from homeassistant.helpers import config_validation as cv
 from .const import (
     DOMAIN, CONF_UNIT_ID, CONF_SCAN_INTERVAL, DEFAULT_SCAN_SECONDS,
     DEFAULT_PORT, DEFAULT_UNIT_ID, CONF_MAPPING_PATH,
     CONF_TRANSPORT, DEFAULT_TRANSPORT, CONF_BAUDRATE, DEFAULT_BAUDRATE, CONF_BYTESIZE, DEFAULT_BYTESIZE,
     CONF_PARITY, DEFAULT_PARITY, CONF_STOPBITS, DEFAULT_STOPBITS,
     CONF_ADDR_OFFSET, DEFAULT_ADDR_OFFSET, MIN_SCAN_SECONDS, MAX_SCAN_SECONDS,
+    CONF_SCAN_INTERVAL_MS, DEFAULT_SCAN_MS, MIN_SCAN_MS, MAX_SCAN_MS,
 )
 from .coordinator import GrowattModbusCoordinator, RegisterDef
 from .mapping import load_register_mapping
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SWITCH, Platform.SELECT, Platform.NUMBER]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass, config):
     """Allow discovery/config-flow only setup."""
@@ -68,8 +72,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     host = entry.data[CONF_HOST]
     port = entry.data.get(CONF_PORT, DEFAULT_PORT)
     unit_id = entry.data.get(CONF_UNIT_ID, DEFAULT_UNIT_ID)
-    scan_interval = entry.options.get(CONF_SCAN_INTERVAL, entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_SECONDS))
-    scan_interval = max(MIN_SCAN_SECONDS, min(MAX_SCAN_SECONDS, int(scan_interval)))
+    scan_interval_ms = entry.options.get(
+        CONF_SCAN_INTERVAL_MS,
+        entry.data.get(CONF_SCAN_INTERVAL_MS, None)
+    )
+    if scan_interval_ms is None:
+        # Entries created before 1.0 only have `scan_interval` in seconds.
+        old_sec = entry.options.get(CONF_SCAN_INTERVAL, entry.data.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_SECONDS))
+        scan_interval_ms = int(old_sec) * 1000
+    scan_interval_ms = max(MIN_SCAN_MS, min(MAX_SCAN_MS, int(scan_interval_ms)))
     transport = entry.options.get(CONF_TRANSPORT, entry.data.get(CONF_TRANSPORT, DEFAULT_TRANSPORT))
     mapping_path = entry.options.get(CONF_MAPPING_PATH, entry.data.get(CONF_MAPPING_PATH, "EMBEDDED"))
     addr_offset = entry.options.get(CONF_ADDR_OFFSET, DEFAULT_ADDR_OFFSET)
@@ -87,13 +98,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _LOGGER.info("Growatt sensors: %s, controls: %s (after auto-readback)", len(sensors_cfg), len(controls_cfg))
     registers = [RegisterDef(**r) for r in sensors_cfg]
     coordinator = GrowattModbusCoordinator(
-        hass, host, port, unit_id, registers, scan_interval,
+        hass, host, port, unit_id, registers, scan_interval_ms,
         transport=transport, serial_params=serial_params, address_offset=addr_offset
     )
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = {"coordinator": coordinator, "registers": registers, "controls": controls_cfg}
     await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Options (scan interval, transport, offset...) are read at setup, so apply them by reloading.
+    entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     async def _svc_write_register(call: ServiceCall):
         ok = await coordinator.write_single_register(int(call.data["address"]), int(call.data["value"]))
         _LOGGER.info("write_register %s", ok)
@@ -117,6 +130,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.services.async_register(DOMAIN, "write_u32", _svc_write_u32)
     hass.services.async_register(DOMAIN, "log_mapping", _svc_log_mapping)
     return True
+
+async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator: GrowattModbusCoordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]

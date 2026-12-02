@@ -140,7 +140,7 @@ sensors:
   scale: 0.1
   unit_of_measurement: kWh
   device_class: energy
-  state_class: measurement
+  state_class: total_increasing
   signed: false
   
 - name: Battery Discharge Today
@@ -208,7 +208,7 @@ sensors:
   device_class: energy
   state_class: total_increasing
   signed: false
-  
+
 - name: Energy Of User Load Total
   unique_id: energy_of_user_load_total
   register_type: input
@@ -265,18 +265,18 @@ sensors:
   signed: false
   
 - name: Energy From AC Charge Today
-  unique_id: energy_from_from_ac_charge_today
+  unique_id: energy_from_ac_charge_today
   register_type: input
   address: 3133
   count: 2
   scale: 0.1
   unit_of_measurement: kWh
   device_class: energy
-  state_class: measurement
+  state_class: total_increasing
   signed: false
   
 - name: Energy From AC Charge Total
-  unique_id: energy_from_from_ac_charge_total
+  unique_id: energy_from_ac_charge_total
   register_type: input
   address: 3135
   count: 2
@@ -1168,9 +1168,35 @@ sensors:
   address: 118            # potvrď, že 118 je správně pro Work Mode
   count: 1
   scale: 1
+  entity_category: diagnostic
 
+- name: Firmware Version
+  unique_id: firmware_version
+  register_type: holding
+  address: 9
+  count: 1
+  scale: 1
+  entity_category: diagnostic
 
-  
+- name: Export Limit Mode (read)
+  unique_id: rb_export_limit_mode
+  register_type: holding
+  address: 122
+  count: 1
+  scale: 1
+  signed: false
+  entity_category: diagnostic
+
+- name: Export Power Rate (read)
+  unique_id: rb_export_power_rate
+  register_type: holding
+  address: 123
+  count: 1
+  scale: 0.1
+  unit_of_measurement: "%"
+  signed: true
+  entity_category: diagnostic
+
 controls:
 - type: switch
   name: "Grid Charge"
@@ -1180,7 +1206,21 @@ controls:
   on_value: 1
   off_value: 0
   optimistic: true
+  entity_category: config
   
+- type: select
+  name: "Export Limit Mode"
+  unique_id: export_limit_mode
+  register_type: holding
+  address: 122
+  optimistic: true
+  read_unique_id: rb_export_limit_mode
+  entity_category: config
+  options:
+    - { label: "Disabled",   value: 0 }
+    - { label: "Smartmeter", value: 1 }
+    - { label: "CT clamp",   value: 2 }
+
 - type: number
   name: "Export Power Rate"
   unique_id: export_power_rate
@@ -1194,13 +1234,15 @@ controls:
   optimistic: true
   write_factor: 10
   signed: true
+  read_unique_id: rb_export_power_rate
+  read_factor: 1
   entity_category: config
 
 - type: number
   name: "Battery Charge Power"
   unique_id: battery_charge_power
   register_type: holding
-  address: 3047        
+  address: 3047
   min: 0
   max: 100
   step: 1
@@ -1208,12 +1250,13 @@ controls:
   mode: slider
   optimistic: true
   write_factor: 1
-  
+  entity_category: config
+
 - type: number
   name: "Battery Discharge Power"
   unique_id: battery_discharge_power
   register_type: holding
-  address: 3036        
+  address: 3036
   min: 0
   max: 100
   step: 1
@@ -1221,12 +1264,14 @@ controls:
   mode: slider
   optimistic: true
   write_factor: 1
+  entity_category: config
 
 - type: select32
   name: "Period Mode"
   unique_id: WorkMode
   base_address: 3038       # adresa začátku 32-bitového registru (high word)
   word_order: low_high     # pořadí slov: high_low nebo low_high
+  entity_category: config
   options:
     - label: "Load priority"
       value: 389775360

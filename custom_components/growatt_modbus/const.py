@@ -15,12 +15,19 @@ CONF_BYTESIZE: Final = "bytesize"
 CONF_PARITY: Final = "parity"
 CONF_STOPBITS: Final = "stopbits"
 CONF_ADDR_OFFSET: Final = "address_offset"
+CONF_DEVICE_NAME: Final = "device_name"
+DEFAULT_DEVICE_NAME: Final = "Growatt"
 
 DEFAULT_PORT: Final = 502
 DEFAULT_UNIT_ID: Final = 1
 DEFAULT_SCAN_SECONDS: Final = 10
 MIN_SCAN_SECONDS: Final = 1
 MAX_SCAN_SECONDS: Final = 60
+
+CONF_SCAN_INTERVAL_MS: Final = "scan_interval_ms"
+DEFAULT_SCAN_MS: Final = 10000
+MIN_SCAN_MS: Final = 50
+MAX_SCAN_MS: Final = 20000
 DEFAULT_TRANSPORT: Final = "tcp"
 DEFAULT_ADDR_OFFSET: Final = 0
 

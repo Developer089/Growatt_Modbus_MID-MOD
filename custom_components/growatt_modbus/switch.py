@@ -9,7 +9,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 import logging
 from .const import DOMAIN
 from .coordinator import GrowattModbusCoordinator
-from .device_helper import build_device_info
+from .device_helper import build_device_info, parse_entity_category
 _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -31,7 +31,12 @@ class GrowattModbusSwitch(CoordinatorEntity[dict[str, Any]], SwitchEntity):
         self._attr_unique_id = f"{entry.entry_id}_{uid}"
         self._attr_device_info = build_device_info(entry)
         self._read_uid: Optional[str] = cfg.get("read_unique_id"); self._read_factor: float = float(cfg.get("read_factor", 1.0))
+        self._attr_entity_category = parse_entity_category(cfg.get("entity_category"), self._attr_name)
         self._sync_from_sensor()
+    @property
+    def available(self) -> bool:
+        return self._coordinator.available
+
     @property
     def is_on(self) -> bool | None: return self._state
     async def async_turn_on(self, **kwargs):

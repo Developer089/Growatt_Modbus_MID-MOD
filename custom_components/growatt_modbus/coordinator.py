@@ -1,6 +1,6 @@
 
 from __future__ import annotations
-import asyncio, logging
+import asyncio, inspect, logging, time
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Dict, List, DefaultDict, Optional
@@ -13,6 +13,40 @@ try:
     from pymodbus.client import AsyncModbusTcpClient, AsyncModbusSerialClient
 except Exception as exc:
     _LOGGER.error("pymodbus import failed: %s", exc); raise
+
+# Keyword pymodbus uses for the Modbus unit id: `device_id` (3.10+), `slave` (3.0-3.9), `unit` (older).
+_UNIT_KEYWORDS = ("device_id", "slave", "unit")
+
+async def modbus_call(method, unit_id: int, args: tuple, names: tuple[str, ...]):
+    """Call a pymodbus client method with the call signature the installed version accepts.
+
+    Tried in order: positional with the unit id, then keyword arguments with each
+    known unit keyword, and only as a last resort without a unit id (the library
+    default, 1). Only a TypeError raised while *binding* the arguments moves on to
+    the next form; errors from the request itself propagate.
+    """
+    kwargs = dict(zip(names, args))
+    attempts = [lambda: method(*args, unit_id)]
+    attempts += [lambda kw=kw: method(**kwargs, **{kw: unit_id}) for kw in _UNIT_KEYWORDS]
+    attempts += [lambda: method(*args), lambda: method(**kwargs)]
+    for attempt in attempts:
+        try:
+            res = attempt()
+        except TypeError:
+            continue
+        return await res if inspect.isawaitable(res) else res
+    return None
+
+async def close_client(client) -> None:
+    """Close a pymodbus client; `close()` is a coroutine in some versions and plain in others."""
+    if client is None:
+        return
+    try:
+        res = client.close()
+        if inspect.isawaitable(res):
+            await res
+    except Exception:
+        pass
 
 @dataclass
 class RegisterDef:
@@ -27,6 +61,7 @@ class RegisterDef:
     state_class: str | None = None
     signed: bool = False
     options: dict[int, str] | None = None  # enum mapping for sensor (0->"text")
+    entity_category: str | None = None
     mask: int | None = None  # bitmask applied to raw value before sign/scale (e.g. 0xFF for low byte)
 
 class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -35,19 +70,28 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     Next cycles: only INPUTs are polled; holdings come from cache.
     Writes update cache immediately (16b & 32b) and trigger UI refresh.
     """
-    def __init__(self, hass: HomeAssistant, host: str, port: int, unit_id: int, registers, scan_interval: int, transport="tcp", serial_params=None, address_offset: int = 0) -> None:
-        super().__init__(hass, _LOGGER, name="growatt_modbus coordinator", update_interval=timedelta(seconds=scan_interval))
+    def __init__(self, hass: HomeAssistant, host: str, port: int, unit_id: int, registers, scan_interval_ms: int, transport="tcp", serial_params=None, address_offset: int = 0) -> None:
+        super().__init__(hass, _LOGGER, name="growatt_modbus coordinator", update_interval=timedelta(milliseconds=scan_interval_ms))
         self._host, self._port, self._unit_id = host, port, unit_id
         self._registers: List[RegisterDef] = registers; self._transport = (transport or "tcp").lower()
         self._serial_params = serial_params or {}; self._client = None; self._lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
         self._addr_off = int(address_offset or 0)
+        self._reconnect_attempts = 0
+        self._max_reconnect_attempts = 5
 
-        self._hold_once_done = False
+        self._available = False
+        self._optimistic: Dict[str, tuple[Any, float]] = {}  # uid -> (value, timestamp)
+        self._optimistic_ttl = 5.0  # seconds
         self._hold_cache: Dict[str, Any] = {}
         self._hold_regs_by_addr: DefaultDict[int, List[RegisterDef]] = defaultdict(list)
         for r in self._registers:
             if r.register_type == "holding":
                 self._hold_regs_by_addr[int(r.address)].append(r)
+
+    @property
+    def available(self) -> bool:
+        return self._available
 
     def _addr(self, addr: int) -> int: return int(addr) - self._addr_off if self._addr_off else int(addr)
 
@@ -61,8 +105,14 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 try: self._client = AsyncModbusTcpClient(self._host, port=self._port, timeout=5)
                 except TypeError: self._client = AsyncModbusTcpClient(self._host, port=self._port)
         if not bool(getattr(self._client, "connected", False)):
-            try: res = await self._client.connect()
-            except Exception as e: raise UpdateFailed(f"Modbus connect failed: {e}") from e
+            try:
+                await self._client.connect()
+                self._reconnect_attempts = 0
+            except Exception as e:
+                self._reconnect_attempts += 1
+                if self._reconnect_attempts >= self._max_reconnect_attempts:
+                    _LOGGER.error("Modbus connection failed after %s attempts: %s", self._reconnect_attempts, e)
+                raise UpdateFailed(f"Modbus connect failed (attempt {self._reconnect_attempts}): {e}") from e
         return self._client
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -72,25 +122,32 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 inputs = [r for r in self._registers if r.register_type == "input"]
                 holdings = [r for r in self._registers if r.register_type == "holding"]
 
-                # First cycle: read HOLDINGS FIRST, then inputs
-                if not self._hold_once_done and holdings:
-                    _LOGGER.info("First cycle: reading HOLDING registers first")
+                # Read ALL registers every cycle (holdings + inputs)
+                if holdings:
                     await self._read_grouped(holdings, result, self._read_holding)
                     for r in holdings:
                         self._hold_cache[r.unique_id] = result.get(r.unique_id)
-                    self._hold_once_done = True
+                if inputs:
+                    await self._read_grouped(inputs, result, self._read_input)
 
-                    if inputs:
-                        await self._read_grouped(inputs, result, self._read_input)
-                else:
-                    # Later cycles: inputs only; holdings from cache
-                    if inputs:
-                        await self._read_grouped(inputs, result, self._read_input)
-                    for r in holdings:
-                        result[r.unique_id] = self._hold_cache.get(r.unique_id)
+                # Optimistic hold: override with written values for TTL period
+                now = time.monotonic()
+                expired = []
+                for uid, (val, ts) in self._optimistic.items():
+                    if now - ts < self._optimistic_ttl:
+                        result[uid] = val
+                    else:
+                        expired.append(uid)
+                for uid in expired:
+                    del self._optimistic[uid]
 
+                self._available = True
                 return result
             except Exception as err:
+                self._available = False
+                if self._client and not bool(getattr(self._client, "connected", False)):
+                    await close_client(self._client)
+                    self._client = None
                 raise UpdateFailed(err) from err
 
     async def _read_grouped(self, regs: list[RegisterDef], out: dict[str, Any], fn):
@@ -103,7 +160,7 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if start is not None: await self._read_window(fn, out, start, end, acc)
 
     async def _read_window(self, fn, out, start, end, regs):
-        raw = await fn(self._addr(start), end-start)
+        raw = await fn(start, end-start)
         for r in regs:
             val=None
             if raw:
@@ -122,16 +179,9 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             out[r.unique_id]=val
 
     async def _call_read(self, method_name, address, count):
-        client = await self._ensure_client(); method = getattr(client, method_name)
-        a = self._addr(address)
-        for args in ((a, count, self._unit_id), (a, count)):
-            try: return await method(*args)
-            except TypeError:
-                try: return await method(address=a, count=count, unit=self._unit_id)
-                except TypeError:
-                    try: return await method(address=a, count=count)
-                    except TypeError: continue
-        return None
+        # The address offset is applied here and nowhere else on the read path.
+        client = await self._ensure_client()
+        return await modbus_call(getattr(client, method_name), self._unit_id, (self._addr(address), count), ("address", "count"))
 
     async def _read_input(self, address, count):
         rr = await self._call_read("read_input_registers", address, count)
@@ -141,83 +191,74 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         rr = await self._call_read("read_holding_registers", address, count)
         return None if rr is None or (getattr(rr,"isError",None) and rr.isError()) else getattr(rr,"registers",None)
 
+    async def _write(self, method, address: int, args: tuple, names: tuple[str, ...]) -> bool:
+        """Send one write request; False (and a log line) when it fails or the inverter rejects it."""
+        try:
+            rr = await modbus_call(method, self._unit_id, args, names)
+        except Exception as err:
+            _LOGGER.warning("Modbus write to register %s failed: %s", address, err)
+            return False
+        if rr is None or getattr(rr, "isError", lambda: False)():
+            _LOGGER.warning("Modbus write to register %s was rejected: %s", address, rr)
+            return False
+        return True
+
     async def write_single_register(self, address: int, value: int) -> bool:
-        a=self._addr(address); client=await self._ensure_client()
-        wire = int(value) & 0xFFFF
-        for variant in (lambda: client.write_register(a,wire,self._unit_id), lambda: client.write_register(address=a,value=wire,unit=self._unit_id), lambda: client.write_register(a,wire), lambda: client.write_register(address=a,value=wire)):
-            try:
-                rr = await variant()
-                if getattr(rr,"isError",lambda: False)(): continue
-                # update cache for 16-bit sensors at this address (cache holds signed-aware value × scale)
-                for r in self._hold_regs_by_addr.get(int(address), []):
-                    if r.count == 1:
-                        self._hold_cache[r.unique_id] = (int(value) * r.scale)
-                await self.async_request_refresh()
-                return True
-            except TypeError: continue
-            except Exception: return False
-        return False
+        async with self._write_lock:
+            a=self._addr(address); client=await self._ensure_client()
+            wire = int(value) & 0xFFFF  # signed → two's complement on the wire
+            if not await self._write(client.write_register, address, (a, wire), ("address", "value")): return False
+            # update cache + optimistic hold for 16-bit sensors (cache holds signed value × scale)
+            now = time.monotonic()
+            for r in self._hold_regs_by_addr.get(int(address), []):
+                if r.count == 1:
+                    v = int(value) * r.scale
+                    self._hold_cache[r.unique_id] = v
+                    self._optimistic[r.unique_id] = (v, now)
+            await self.async_request_refresh()
+            return True
 
     async def write_multiple_registers(self, address: int, values: list[int]) -> bool:
-        a=self._addr(address); client=await self._ensure_client()
-        for variant in (lambda: client.write_registers(a,values,self._unit_id),
-                        lambda: client.write_registers(address=a, values=values, unit=self._unit_id),
-                        lambda: client.write_registers(a,values),
-                        lambda: client.write_registers(address=a, values=values)):
-            try:
-                rr = await variant()
-                if getattr(rr,"isError",lambda: False)(): continue
+        async with self._write_lock:
+            a=self._addr(address); client=await self._ensure_client()
+            if not await self._write(client.write_registers, address, (a, values), ("address", "values")): return False
 
-                # 16b cache updates
-                for i, val in enumerate(values):
-                    addr_i = address + i
-                    for r in self._hold_regs_by_addr.get(addr_i, []):
-                        if r.count == 1:
-                            self._hold_cache[r.unique_id] = (val * r.scale)
+            # 16b cache + optimistic updates
+            now = time.monotonic()
+            for i, val in enumerate(values):
+                addr_i = address + i
+                for r in self._hold_regs_by_addr.get(addr_i, []):
+                    if r.count == 1:
+                        v = val * r.scale
+                        self._hold_cache[r.unique_id] = v
+                        self._optimistic[r.unique_id] = (v, now)
 
-                # 32b cache update at base address if two or more values provided
-                if len(values) >= 2:
-                    hi, lo = values[0] & 0xFFFF, values[1] & 0xFFFF
-                    u32 = ((hi << 16) | lo)
-                    for r in self._hold_regs_by_addr.get(int(address), []):
-                        if r.count == 2:
-                            self._hold_cache[r.unique_id] = (u32 * r.scale)
+            # 32b cache + optimistic update
+            if len(values) >= 2:
+                hi, lo = values[0] & 0xFFFF, values[1] & 0xFFFF
+                u32 = ((hi << 16) | lo)
+                for r in self._hold_regs_by_addr.get(int(address), []):
+                    if r.count == 2:
+                        v = u32 * r.scale
+                        self._hold_cache[r.unique_id] = v
+                        self._optimistic[r.unique_id] = (v, now)
 
-                await self.async_request_refresh()
-                return True
-            except TypeError: continue
-            except Exception: return False
-        return False
+            await self.async_request_refresh()
+            return True
 
     async def write_u32(self, base_address: int, value: int, word_order: str = "high_low") -> bool:
         v = int(value) & 0xFFFFFFFF
         hi = (v >> 16) & 0xFFFF; lo = v & 0xFFFF
         values = [hi, lo] if word_order == "high_low" else [lo, hi]
-        ok = await self.write_multiple_registers(base_address, values)
-        if ok:
-            for r in self._hold_regs_by_addr.get(int(base_address), []):
-                if r.count == 2:
-                    self._hold_cache[r.unique_id] = (v * r.scale)
-        return ok
+        return await self.write_multiple_registers(base_address, values)
 
     async def write_coil(self, address: int, value: int) -> bool:
-        a = self._addr(address); client = await self._ensure_client()
-        for variant in (lambda: client.write_coil(a, bool(value), self._unit_id),
-                        lambda: client.write_coil(address=a, value=bool(value), unit=self._unit_id),
-                        lambda: client.write_coil(a, bool(value)),
-                        lambda: client.write_coil(address=a, value=bool(value))):
-            try:
-                rr = await variant()
-                if getattr(rr,"isError",lambda: False)(): continue
-                await self.async_request_refresh()
-                return True
-            except TypeError: continue
-            except Exception: return False
-        return False
+        async with self._write_lock:
+            a = self._addr(address); client = await self._ensure_client()
+            if not await self._write(client.write_coil, address, (a, bool(value)), ("address", "value")): return False
+            await self.async_request_refresh()
+            return True
 
     async def async_close(self):
-        try:
-            if self._client:
-                await self._client.close()
-        except Exception:
-            pass
+        await close_client(self._client)
+        self._client = None
