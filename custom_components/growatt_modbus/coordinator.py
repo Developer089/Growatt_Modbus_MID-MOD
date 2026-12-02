@@ -10,7 +10,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 _LOGGER = logging.getLogger(__name__)
 
 try:
-    from pymodbus.client import AsyncModbusTcpClient, AsyncModbusSerialClient
+    from pymodbus.client import AsyncModbusTcpClient
 except Exception as exc:
     _LOGGER.error("pymodbus import failed: %s", exc); raise
 
@@ -36,6 +36,52 @@ async def modbus_call(method, unit_id: int, args: tuple, names: tuple[str, ...])
             continue
         return await res if inspect.isawaitable(res) else res
     return None
+
+def rtu_framer():
+    """The value pymodbus wants as `framer=` for RTU frames on a TCP socket.
+
+    3.7 and newer: the `FramerType.RTU` enum member. 3.0-3.6: the `ModbusRtuFramer` class,
+    which lived in `pymodbus.framer` or, before that, in `pymodbus.transaction`.
+    """
+    try:
+        from pymodbus import FramerType
+        return FramerType.RTU
+    except ImportError:
+        pass
+    try:
+        from pymodbus.framer import ModbusRtuFramer
+    except ImportError:
+        from pymodbus.transaction import ModbusRtuFramer
+    return ModbusRtuFramer
+
+def make_client(host: str, port: int, transport: str = "tcp", timeout: float = 5, **extra):
+    """Build the async client: Modbus TCP, or RTU frames over a TCP socket for `rtutcp`.
+
+    `extra` holds optional constructor keywords (for example retries); they are dropped
+    if the installed pymodbus does not know them.
+    """
+    kwargs: dict[str, Any] = {"port": port, "timeout": timeout, **extra}
+    if (transport or "tcp").lower() == "rtutcp":
+        kwargs["framer"] = rtu_framer()
+    try:
+        return AsyncModbusTcpClient(host, **kwargs)
+    except TypeError:
+        for k in extra: kwargs.pop(k, None)
+    try:
+        return AsyncModbusTcpClient(host, **kwargs)
+    except TypeError:
+        kwargs.pop("timeout", None)
+        return AsyncModbusTcpClient(host, **kwargs)
+
+def is_rejection(rr) -> bool:
+    """True for a Modbus exception response: the unit answered, but refused the request.
+
+    A timeout is different: pymodbus raises for it, or (older 3.x) returns a
+    ModbusIOException object, which is an Exception instance and has no exception code.
+    """
+    if rr is None or isinstance(rr, BaseException):
+        return False
+    return bool(getattr(rr, "isError", lambda: False)()) and getattr(rr, "exception_code", None) is not None
 
 async def close_client(client) -> None:
     """Close a pymodbus client; `close()` is a coroutine in some versions and plain in others."""
@@ -84,9 +130,14 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._optimistic: Dict[str, tuple[Any, float]] = {}  # uid -> (value, timestamp)
         self._optimistic_ttl = 5.0  # seconds
         self._hold_cache: Dict[str, Any] = {}
-        # Read windows that keep failing while the rest of the cycle works (registers this
-        # firmware does not have) are retried only now and then: key -> [failures, retry_at].
+        # Reads that keep failing while the rest of the cycle works (registers this firmware
+        # does not have) are retried only now and then: key -> [failures, retry_at].
+        # A key is (register type, start, end) of a read window or of one register span.
         self._window_fail: Dict[tuple, list] = {}
+        # Windows the inverter rejected as a whole; they are read register by register.
+        self._window_split: set[tuple] = set()
+        self._no_split_until = 0.0
+        self._silent_limit = 3
         self._window_fail_limit = 3
         self._window_retry_s = 300.0
         self._hold_regs_by_addr: DefaultDict[int, List[RegisterDef]] = defaultdict(list)
@@ -102,13 +153,9 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _ensure_client(self):
         if self._client is None:
-            if self._transport == "rtutcp":
-                url = f"socket://{self._host}:{self._port}"
-                params = {"method":"rtu","port":url,"baudrate":int(self._serial_params.get("baudrate",9600)),"bytesize":int(self._serial_params.get("bytesize",8)),"parity":str(self._serial_params.get("parity","N")),"stopbits":int(self._serial_params.get("stopbits",1)),"timeout":5}
-                self._client = AsyncModbusSerialClient(**params)
-            else:
-                try: self._client = AsyncModbusTcpClient(self._host, port=self._port, timeout=5)
-                except TypeError: self._client = AsyncModbusTcpClient(self._host, port=self._port)
+            # `rtutcp` is RTU framing on a TCP socket; the serial parameters stored in the
+            # options do not apply to a TCP connection and are not used.
+            self._client = make_client(self._host, self._port, self._transport)
         if not bool(getattr(self._client, "connected", False)):
             try:
                 await self._client.connect()
@@ -125,6 +172,7 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             try:
                 result: dict[str, Any] = {}
                 self._cycle_failed: list[tuple] = []; self._cycle_ok: list[tuple] = []
+                self._cycle_silent = 0   # reads in a row that got no answer at all
                 inputs = [r for r in self._registers if r.register_type == "input"]
                 holdings = [r for r in self._registers if r.register_type == "holding"]
 
@@ -139,6 +187,9 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # One unreadable window must not take the others down, but if nothing at all
                 # could be read the inverter is not answering: fail the update.
                 if self._registers and not self._cycle_ok:
+                    # A unit that refuses everything is not a case of single missing
+                    # registers: stop reading register by register for a while.
+                    self._window_split.clear(); self._no_split_until = time.monotonic() + self._window_retry_s
                     raise UpdateFailed("no register could be read")
                 self._note_window_results()
 
@@ -183,49 +234,107 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                     key[0], key[1], key[2] - 1, int(self._window_retry_s))
                 st[1] = time.monotonic() + self._window_retry_s
 
+    @staticmethod
+    def _decode(r: RegisterDef, chunk) -> Any:
+        if len(chunk) < r.count: return None
+        if r.count == 1:
+            v = chunk[0]
+            if r.mask is not None: v &= r.mask
+            if r.signed and v >= 0x8000: v -= 0x10000
+            return v * r.scale
+        if r.count == 2:
+            v = (chunk[0] << 16) | chunk[1]
+            if r.mask is not None: v &= r.mask
+            if r.signed and v >= 0x80000000: v -= 0x100000000
+            return v * r.scale
+        return None
+
+    @staticmethod
+    def _spans(regs: list[RegisterDef]) -> list[tuple[int, int, list[RegisterDef]]]:
+        """Smallest readable pieces of a window: one per register, a 2-word value kept whole,
+        overlapping definitions merged."""
+        spans: list[list] = []
+        for r in sorted(regs, key=lambda r: r.address):
+            if spans and r.address < spans[-1][1]:
+                spans[-1][1] = max(spans[-1][1], r.address + r.count); spans[-1][2].append(r)
+            else:
+                spans.append([r.address, r.address + r.count, [r]])
+        return [(s, e, rs) for s, e, rs in spans]
+
+    def _backed_off(self, key: tuple) -> bool:
+        st = self._window_fail.get(key)
+        return bool(st and st[0] >= self._window_fail_limit and time.monotonic() < st[1])
+
+    async def _read_block(self, fn, out, key, regs) -> str:
+        """One request for registers key[1]..key[2]-1. Returns "ok", "rejected" (Modbus
+        exception response: the unit is alive but refuses this block) or "failed" (timeout,
+        connection error). Values of `regs` are stored, None unless "ok"."""
+        _, start, end = key
+        try:
+            raw, rejected = await fn(start, end - start)
+        except Exception as err:
+            # The following reads reconnect via _ensure_client; the cycle only fails if
+            # none of them gets an answer.
+            _LOGGER.debug("Reading %s registers %s-%s failed: %s", key[0], start, end - 1, err)
+            raw, rejected = None, False
+        for r in regs:
+            out[r.unique_id] = self._decode(r, raw[r.address - start:r.address - start + r.count]) if raw else None
+        self._cycle_silent = 0 if (raw or rejected) else self._cycle_silent + 1
+        return "ok" if raw else ("rejected" if rejected else "failed")
+
     async def _read_window(self, fn, out, start, end, regs):
         key = (regs[0].register_type, start, end)
-        st = self._window_fail.get(key)
-        if st and st[0] >= self._window_fail_limit and time.monotonic() < st[1]:
+        if self._cycle_silent >= self._silent_limit:
+            # The connection is gone: do not wait for a timeout on every remaining block.
             for r in regs: out[r.unique_id] = None
             return
-        try:
-            raw = await fn(start, end-start)
-        except Exception as err:
-            # Timeout or broken connection on this window: the following windows reconnect via
-            # _ensure_client; the cycle only fails if none of them gets an answer.
-            _LOGGER.debug("Reading %s registers %s-%s failed: %s", key[0], start, end - 1, err)
-            raw = None
-        (self._cycle_ok if raw else self._cycle_failed).append(key)
-        for r in regs:
-            val=None
-            if raw:
-                off = r.address-start; chunk = raw[off:off+r.count]
-                if len(chunk) >= r.count:
-                    if r.count==1:
-                        v=chunk[0];
-                        if r.mask is not None: v &= r.mask
-                        if r.signed and v>=0x8000: v-=0x10000
-                        val = v * r.scale
-                    elif r.count==2:
-                        high,low=chunk[0],chunk[1]; v=(high<<16)|low
-                        if r.mask is not None: v &= r.mask
-                        if r.signed and v>=0x80000000: v-=0x100000000
-                        val = v * r.scale
-            out[r.unique_id]=val
+        spans = self._spans(regs)
+        if key not in self._window_split:
+            if self._backed_off(key):
+                for r in regs: out[r.unique_id] = None
+                return
+            res = await self._read_block(fn, out, key, regs)
+            if res == "ok": self._cycle_ok.append(key); return
+            if res == "failed" or len(spans) < 2 or time.monotonic() < self._no_split_until:
+                # No answer at all is a connection problem: no extra requests. A rejected
+                # single register has nothing to be split into.
+                self._cycle_failed.append(key); return
+            # The inverter answered and refused the block: one register in it may be
+            # missing on this firmware. From now on read the block register by register
+            # and back off only what fails.
+            self._window_split.add(key)
+            _LOGGER.debug("%s registers %s-%s rejected as a block, reading them one by one", key[0], start, end - 1)
+        all_ok = True
+        for i, (s, e, rs) in enumerate(spans):
+            skey = (key[0], s, e)
+            if self._backed_off(skey):
+                for r in rs: out[r.unique_id] = None
+                all_ok = False; continue
+            res = await self._read_block(fn, out, skey, rs)
+            if res == "ok": self._cycle_ok.append(skey); continue
+            all_ok = False; self._cycle_failed.append(skey)
+            if res == "failed":
+                # Connection trouble: do not keep sending requests for the rest of the block.
+                for _, _, rest in spans[i + 1:]:
+                    for r in rest: out[r.unique_id] = None
+                break
+        if all_ok:
+            self._window_split.discard(key)   # everything answers again: back to one request
 
     async def _call_read(self, method_name, address, count):
         # The address offset is applied here and nowhere else on the read path.
         client = await self._ensure_client()
-        return await modbus_call(getattr(client, method_name), self._unit_id, (self._addr(address), count), ("address", "count"))
+        rr = await modbus_call(getattr(client, method_name), self._unit_id, (self._addr(address), count), ("address", "count"))
+        if rr is None or isinstance(rr, BaseException) or getattr(rr, "isError", lambda: False)():
+            return None, is_rejection(rr)
+        return getattr(rr, "registers", None), False
 
     async def _read_input(self, address, count):
-        rr = await self._call_read("read_input_registers", address, count)
-        return None if rr is None or (getattr(rr,"isError",None) and rr.isError()) else getattr(rr,"registers",None)
+        """(registers or None, rejected-by-the-unit flag)"""
+        return await self._call_read("read_input_registers", address, count)
 
     async def _read_holding(self, address, count):
-        rr = await self._call_read("read_holding_registers", address, count)
-        return None if rr is None or (getattr(rr,"isError",None) and rr.isError()) else getattr(rr,"registers",None)
+        return await self._call_read("read_holding_registers", address, count)
 
     async def _write(self, method, address: int, args: tuple, names: tuple[str, ...]) -> bool:
         """Send one write request; False (and a log line) when it fails or the inverter rejects it."""

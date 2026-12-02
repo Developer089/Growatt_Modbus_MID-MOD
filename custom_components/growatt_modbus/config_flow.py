@@ -29,6 +29,43 @@ DATA_SCHEMA = vol.Schema({
     vol.Optional(CONF_MAPPING_PATH, default="EMBEDDED"): str,
 })
 
+# Input registers read (never written) to see whether the unit answers: 3000 is the start of
+# the documented MOD TL3-XH input range, 0 is the range of other Growatt families.
+PROBE_INPUT_ADDRESSES = (3000, 0)
+
+async def _probe(host: str, port: int, unit_id: int) -> str | None:
+    """Connection test for the setup form. Read-only.
+
+    Returns None when the unit answered, else the error key. Any answer counts, including a
+    Modbus exception response: a unit that refuses an address is alive. Only when no probe
+    gets an answer at all is the result "no_response".
+    """
+    from .coordinator import make_client, modbus_call, close_client, is_rejection
+    client = None
+    try:
+        client = make_client(host, port, timeout=5, retries=1)
+        await client.connect()
+        if not client.connected:
+            return "cannot_connect"
+        for address in PROBE_INPUT_ADDRESSES:
+            try:
+                if not client.connected:
+                    await client.connect()
+                rr = await modbus_call(client.read_input_registers, unit_id, (address, 1), ("address", "count"))
+            except Exception as err:
+                _LOGGER.debug("Connection test: no answer for input register %s: %s", address, err)
+                continue
+            if rr is None or isinstance(rr, BaseException):
+                continue
+            if not getattr(rr, "isError", lambda: False)() or is_rejection(rr):
+                return None
+        return "no_response"
+    except Exception as err:
+        _LOGGER.debug("Connection test failed: %s", err)
+        return "cannot_connect"
+    finally:
+        await close_client(client)
+
 class GrowattModbusConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
@@ -37,31 +74,9 @@ class GrowattModbusConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             host = user_input[CONF_HOST]
             port = user_input.get(CONF_PORT, DEFAULT_PORT)
             unit_id = user_input.get(CONF_UNIT_ID, DEFAULT_UNIT_ID)
-            client = None
-            try:
-                from pymodbus.client import AsyncModbusTcpClient
-                from .coordinator import modbus_call, close_client
-                client = AsyncModbusTcpClient(host, port=port, timeout=5)
-                await client.connect()
-                if not client.connected:
-                    errors["base"] = "cannot_connect"
-                else:
-                    try:
-                        rr = await modbus_call(client.read_input_registers, unit_id, (0, 1), ("address", "count"))
-                    except Exception as err:
-                        _LOGGER.debug("Connection test read failed: %s", err)
-                        rr = None
-                    if rr is None or (hasattr(rr, "isError") and rr.isError()):
-                        errors["base"] = "no_response"
-            except Exception as err:
-                _LOGGER.debug("Connection test failed: %s", err)
-                errors["base"] = "cannot_connect"
-            finally:
-                if client:
-                    try:
-                        await close_client(client)
-                    except Exception:
-                        pass
+            error = await _probe(host, port, unit_id)
+            if error:
+                errors["base"] = error
 
             if not errors:
                 device_name = user_input.get(CONF_DEVICE_NAME, DEFAULT_DEVICE_NAME)
@@ -75,11 +90,13 @@ class GrowattModbusConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 class GrowattModbusOptionsFlow(config_entries.OptionsFlow):
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
-        self._config_entry = config_entry
+        # Kept under our own name: the `config_entry` property of OptionsFlow does not exist
+        # in Home Assistant 2024.11, and newer versions manage `config_entry` themselves.
+        self._entry = config_entry
 
     def _entry_default(self, key: str, fallback: Any) -> Any:
-        options = self.config_entry.options or {}
-        data = self.config_entry.data or {}
+        options = self._entry.options or {}
+        data = self._entry.data or {}
         return options.get(key, data.get(key, fallback))
 
     def _entry_int_default(self, key: str, fallback: int) -> int:

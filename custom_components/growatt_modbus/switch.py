@@ -52,8 +52,10 @@ class GrowattModbusSwitch(CoordinatorEntity[dict[str, Any]], SwitchEntity):
     def _sync_from_sensor(self) -> None:
         if not self._read_uid: return
         raw = (self._coordinator.data or {}).get(self._read_uid)
-        if raw is None: return
+        # No read-back (register unreadable): unknown, not the last value seen. Right after a
+        # write the coordinator still supplies the written value for a few seconds.
+        if raw is None: self._state = None; return
         try:
             v = int(round(float(raw) / self._read_factor)); self._state = (v == self._on)
-        except Exception: pass
+        except Exception: self._state = None
     def _handle_coordinator_update(self) -> None: self._sync_from_sensor(); self.async_write_ha_state()

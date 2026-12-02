@@ -1329,10 +1329,10 @@ controls:
   entity_category: config
 
 - type: number
-  name: "Discharge Stop SOC (off-grid)"
-  unique_id: discharge_stop_soc_off_grid
+  name: "Discharge Stop SOC (Grid First)"
+  unique_id: discharge_stop_soc_grid_first
   register_type: holding
-  address: 3037            # V1.39 p46 "GridFirstStopSOC"
+  address: 3037            # V1.39 p46 "GridFirstStopSOC": "Stop Discharge soc when Grid First"
   min: 1
   max: 100
   step: 1
@@ -1343,10 +1343,10 @@ controls:
   entity_category: config
 
 - type: number
-  name: "Discharge Stop SOC (on-grid)"
+  name: "Discharge Stop SOC (Grid First, on-grid)"
   unique_id: discharge_stop_soc_on_grid
   register_type: holding
-  address: 3067            # V1.39 p48 "OnGridGridFirstStopSOC"
+  address: 3067            # V1.39 p48 "OnGridGridFirstStopSOC": "... when Grid First and on-grid"
   min: 1
   max: 100
   step: 1
@@ -1356,8 +1356,11 @@ controls:
   write_factor: 1
   entity_category: config
 
+# Selecting an option rewrites time period 1 as a whole: enabled, 00:00-23:59, with the
+# chosen priority (3038 = start word incl. enable + priority bits, 3039 = end word 23:59).
+# Whatever period 1 held before is replaced. Shows unknown when period 1 holds anything else.
 - type: select32
-  name: "Period Mode"
+  name: "Period 1 Mode (full day)"
   unique_id: WorkMode
   base_address: 3038       # adresa začátku 32-bitového registru (high word)
   word_order: low_high     # pořadí slov: high_low nebo low_high

@@ -54,9 +54,11 @@ class GrowattModbusSelect(CoordinatorEntity[dict[str, Any]], SelectEntity):
     def _sync_from_sensor(self) -> None:
         if not self._read_uid: return
         raw = (self._coordinator.data or {}).get(self._read_uid)
-        if raw is None: return
+        # No read-back (register unreadable): unknown, not the last value seen. Right after a
+        # write the coordinator still supplies the written value for a few seconds.
+        if raw is None: self._current_option = None; return
         try: v = int(round(float(raw) / self._read_factor)); self._current_option = self._label_by_value.get(v, None)
-        except Exception: pass
+        except Exception: self._current_option = None
     def _handle_coordinator_update(self) -> None: self._sync_from_sensor(); self.async_write_ha_state()
 
 class GrowattModbusSelect32(CoordinatorEntity[dict[str, Any]], SelectEntity):
@@ -123,8 +125,11 @@ class GrowattModbusSelect32(CoordinatorEntity[dict[str, Any]], SelectEntity):
             self.async_write_ha_state()
             await self._coordinator.async_request_refresh()
     def _sync_from_sensor(self) -> None:
+        if not self._read_uid:
+            return
         v = self._get_u32()
         if v is None:
+            self._current_option = None   # register pair unreadable: unknown, not stale
             return
         self._recompute_option_from_u32(v)
     def _handle_coordinator_update(self) -> None:
