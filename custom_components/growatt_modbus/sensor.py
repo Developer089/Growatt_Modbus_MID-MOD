@@ -9,7 +9,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 import logging
 from .const import DOMAIN
 from .coordinator import GrowattModbusCoordinator, RegisterDef
-from .device_helper import build_device_info
+from .device_helper import build_device_info, parse_entity_category
 _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -31,6 +31,9 @@ class GrowattRegisterSensor(CoordinatorEntity[dict[str, Any]], SensorEntity):
         uid = reg.unique_id or f"s_{reg.address}"
         self._attr_unique_id = f"{entry.entry_id}_{uid}"
         self._attr_name = reg.name
+        # Hide auto-generated readback sensors from UI by default
+        if uid.startswith("rb_"):
+            self._attr_entity_registry_enabled_default = False
         self._attr_device_info = build_device_info(entry)
         self._attr_native_unit_of_measurement = reg.unit_of_measurement
         if reg.device_class:
@@ -43,6 +46,11 @@ class GrowattRegisterSensor(CoordinatorEntity[dict[str, Any]], SensorEntity):
                 self._attr_state_class = SensorStateClass(reg.state_class)
             except Exception:
                 self._attr_state_class = None
+        self._attr_entity_category = parse_entity_category(reg.entity_category, reg.name)
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.available
 
     @property
     def native_value(self) -> Any:

@@ -9,7 +9,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 import logging
 from .const import DOMAIN
 from .coordinator import GrowattModbusCoordinator
-from .device_helper import build_device_info
+from .device_helper import build_device_info, parse_entity_category
 _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -37,7 +37,12 @@ class GrowattModbusSelect(CoordinatorEntity[dict[str, Any]], SelectEntity):
         self._attr_device_info = build_device_info(entry)
         self._attr_options = self._labels; self._current_option: Optional[str] = None
         self._read_uid: Optional[str] = cfg.get("read_unique_id"); self._read_factor: float = float(cfg.get("read_factor", 1.0))
+        self._attr_entity_category = parse_entity_category(cfg.get("entity_category"), self._attr_name)
         self._sync_from_sensor()
+    @property
+    def available(self) -> bool:
+        return self._coordinator.available
+
     @property
     def current_option(self) -> str | None: return self._current_option
     async def async_select_option(self, option: str) -> None:
@@ -49,9 +54,11 @@ class GrowattModbusSelect(CoordinatorEntity[dict[str, Any]], SelectEntity):
     def _sync_from_sensor(self) -> None:
         if not self._read_uid: return
         raw = (self._coordinator.data or {}).get(self._read_uid)
-        if raw is None: return
+        # No read-back (register unreadable): unknown, not the last value seen. Right after a
+        # write the coordinator still supplies the written value for a few seconds.
+        if raw is None: self._current_option = None; return
         try: v = int(round(float(raw) / self._read_factor)); self._current_option = self._label_by_value.get(v, None)
-        except Exception: pass
+        except Exception: self._current_option = None
     def _handle_coordinator_update(self) -> None: self._sync_from_sensor(); self.async_write_ha_state()
 
 class GrowattModbusSelect32(CoordinatorEntity[dict[str, Any]], SelectEntity):
@@ -75,7 +82,12 @@ class GrowattModbusSelect32(CoordinatorEntity[dict[str, Any]], SelectEntity):
         self._attr_options = self._labels
         self._current_option: Optional[str] = None
         self._read_uid: Optional[str] = cfg.get("read_unique_id")
+        self._attr_entity_category = parse_entity_category(cfg.get("entity_category"), self._attr_name)
         self._sync_from_sensor()
+    @property
+    def available(self) -> bool:
+        return self._coordinator.available
+
     @property
     def current_option(self) -> str | None:
         return self._current_option
@@ -86,7 +98,14 @@ class GrowattModbusSelect32(CoordinatorEntity[dict[str, Any]], SelectEntity):
         if raw is None:
             return None
         try:
-            return int(raw)
+            v = int(raw)
+            # Coordinator always reads as (reg[0]<<16)|reg[1] i.e. high_low.
+            # If word_order is low_high, swap words to get the true 32-bit value.
+            if self._order == "low_high":
+                hi = (v >> 16) & 0xFFFF
+                lo = v & 0xFFFF
+                v = (lo << 16) | hi
+            return v
         except Exception:
             return None
     def _recompute_option_from_u32(self, v: int) -> None:
@@ -106,8 +125,11 @@ class GrowattModbusSelect32(CoordinatorEntity[dict[str, Any]], SelectEntity):
             self.async_write_ha_state()
             await self._coordinator.async_request_refresh()
     def _sync_from_sensor(self) -> None:
+        if not self._read_uid:
+            return
         v = self._get_u32()
         if v is None:
+            self._current_option = None   # register pair unreadable: unknown, not stale
             return
         self._recompute_option_from_u32(v)
     def _handle_coordinator_update(self) -> None:
