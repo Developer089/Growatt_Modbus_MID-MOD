@@ -15,7 +15,7 @@ Local Home Assistant integration for **Growatt MOD / MID TL3-XH three-phase hybr
 - 100% **local polling** over Modbus TCP — nothing leaves your network.
 - **Config flow** with a connection test: device name, host, port, Modbus unit ID and scan interval. No YAML needed.
 - **Sensors** for PV strings, grid import/export, load, battery power and energy counters (usable in the Energy dashboard), BMS data and per-module data for up to six battery modules.
-- **Controls** as native entities: grid charge, export limit mode and rate, battery charge/discharge power, period mode.
+- **Controls** as native entities: grid charge, charge and discharge stop SOC, grid charge limits, export limit mode and rate, battery charge/discharge power, period mode.
 - Driven by a human-readable **YAML register map** that you can replace with your own.
 - Low-level **services** to write any holding register.
 - **Diagnostics** download for bug reports (the host address is redacted).
@@ -99,13 +99,13 @@ Entries created by earlier versions keep working without being re-added: an old 
 
 ### How polling works
 
-Every cycle reads all holding and input registers of the map, grouped into as few requests as possible. A very short scan interval means a lot of traffic on the RS485 bus; a few seconds is plenty for most uses. After a write, the written value is shown for 5 seconds before the value read back from the inverter takes over again.
+Every cycle reads all holding and input registers of the map, grouped into as few requests as possible (22 requests with the bundled map). A block of registers that fails to answer does not affect the others. A very short scan interval means a lot of traffic on the RS485 bus; a few seconds is plenty for most uses. After a write, the written value is shown for 5 seconds before the value read back from the inverter takes over again.
 
 ---
 
 ## Entities
 
-The list below is what the bundled `map.yaml` creates: 106 sensors and 6 controls.
+The list below is what the bundled `map.yaml` creates: 107 sensors and 11 controls.
 
 ### Sensors
 
@@ -119,9 +119,11 @@ The list below is what the bundled `map.yaml` creates: 106 sensors and 6 control
 | Energy — total | Generate Energy Total, PV Energy Total, Energy Of User Load Total, Energy To User Load Total, Energy To Grid Total, Battery Charge Total, Battery Discharge Total, Energy From AC Charge Total, Energy Of System Output |
 | BMS | BMS Status, BMS SOC, BMS State Of Health, BMS Battery Voltage / Current / Temperature, BMS Max Charge / Discharge Current, BMS Charge / Discharge Voltage Limit, BMS Cell Voltage Max / Min, BMS Cycle Count, Battery Load Voltage |
 | Battery modules 1–6 | For each module: State, SOC, SOH, Voltage, Current, Power, Cell Voltage Max / Min, Max / Min Temperature |
-| Diagnostic | Work Mode, Firmware Version, Export Limit Mode (read), Export Power Rate (read) |
+| Diagnostic | Work Mode, Active Priority, Firmware Version, Export Limit Mode (read), Export Power Rate (read) |
 
 Entities for six battery modules are always created; disable the ones for modules you do not have. The read-back sensors that back the controls (`Export … (read)` and the automatically added `RB …` sensors) are **disabled by default**.
+
+**Active Priority** (input register 3144: Load First / Battery First / Grid First) is mapped as the protocol document describes it but has **not been verified** on a real inverter. If the inverter reports something else, the sensor shows the raw number.
 
 ### Controls
 
@@ -132,9 +134,16 @@ Entities for six battery modules are always created; disable the ones for module
 | Number | Export Power Rate | holding 123 | −100 … 100 %, step 0.1 |
 | Number | Battery Charge Power | holding 3047 | 0 … 100 % |
 | Number | Battery Discharge Power | holding 3036 | 0 … 100 % |
+| Number | Charge Stop SOC | holding 3048 | 1 … 100 % |
+| Number | Charge Stop SOC from Grid | holding 3312 | 0 … 100 % |
+| Number | Max Charge Power from Grid | holding 3311 | 0 … 30 kW, step 0.1 |
+| Number | Discharge Stop SOC (off-grid) | holding 3037 | 1 … 100 % |
+| Number | Discharge Stop SOC (on-grid) | holding 3067 | 1 … 100 % |
 | Select | Period Mode | holding 3038–3039 (32-bit) | Load priority, Battery priority, Grid priority |
 
 All controls are in the **Configuration** category of the device.
+
+A number shows the value read back from the inverter. If the register cannot be read, or holds a value outside the range above, the number shows **unknown** rather than a made-up value. The integration writes a setting only when you change it — never on startup or on its own.
 
 > **Writable settings are stored in the inverter's EEPROM**, which has a limited number of write cycles. Change them when something really changes — do **not** write them from an automation that runs in a tight loop (for example on every power reading). The same applies to the write services below.
 
@@ -143,7 +152,38 @@ All controls are in the **Configuration** category of the device.
 ## Battery charging from the grid
 
 <!-- BATTERY-CHARGING-FROM-GRID:START -->
-_To be documented._
+To charge the battery from the grid, three things have to be true at the same time:
+
+1. **Grid Charge** is on. This allows the inverter to charge the battery from the AC side at all.
+2. A **battery-first period is active**. Set **Period Mode** to *Battery priority*; this writes time period 1 as enabled, 00:00–23:59, battery first. In load-first or grid-first operation the inverter does not charge from the grid.
+3. The battery is **below the charge limits** described next.
+
+Then set the limits:
+
+- **Charge Stop SOC** — charging stops when the battery reaches this state of charge.
+- **Charge Stop SOC from Grid** — a second stop that applies to charging from the grid only. **The lower of the two wins**: with Charge Stop SOC at 100 % and Charge Stop SOC from Grid at 55 %, grid charging stops at 55 %. Growatt's app and portal do not show this setting, so check it when grid charging stops earlier than you expect.
+- **Max Charge Power from Grid** — upper limit of the power taken from the grid for charging, in kW.
+- **Battery Charge Power** — charge power rate in battery-first operation, in %.
+
+| Entity | Register | Unit | Range |
+|--------|----------|------|-------|
+| Grid Charge (switch) | holding 3049 | — | on / off |
+| Period Mode (select) | holding 3038–3039 | — | Load priority / Battery priority / Grid priority |
+| Charge Stop SOC | holding 3048 | % | 1–100 |
+| Charge Stop SOC from Grid | holding 3312 | % | 0–100 |
+| Max Charge Power from Grid | holding 3311 | kW (0.1 kW per count) | 0–30 |
+| Battery Charge Power | holding 3047 | % | 0–100 |
+
+To stop charging from the grid, turn **Grid Charge** off or set **Period Mode** back to *Load priority*.
+
+What you need to know before relying on it:
+
+- **Registers 3311 and 3312 are not in Growatt's public protocol (Modbus RTU Protocol II V1.39).** They come from other community integrations, where they were confirmed on a MOD 10KTL3-XH. Older firmware may not have them; the two entities then read 0 or are shown as unknown, and the rest of the integration keeps working.
+- **Max Charge Power from Grid is experimental.** Nobody has published a measurement showing that the charge power on a MOD actually follows register 3311.
+- An inverter on which the limit was never set can report 65535 (6553.5 kW) in register 3311. The entity then shows **unknown** until you enter a value; the integration does not write anything by itself.
+- **Period Mode on the newest firmware:** on firmware that reports VPP protocol 2.05, writes to the time-period registers 3038–3059 have been reported to be accepted and then revert within seconds. If Period Mode jumps back, this is the reason, and the period has to be set in the Growatt app instead.
+- Period Mode rewrites time period 1 as a whole (enabled, all day). A schedule you configured for period 1 elsewhere is replaced.
+- **These settings are stored by the inverter.** Do not write them from fast automations; a few changes a day is what they are meant for.
 <!-- BATTERY-CHARGING-FROM-GRID:END -->
 
 ---
@@ -231,6 +271,7 @@ The EEPROM warning above applies to these services as well.
 - **"Connected, but no response"** — the gateway is reachable but the inverter does not answer: check the unit ID, the RS485 wiring (A/B swapped) and the serial settings of the gateway.
 - **Entities are unavailable** — the last poll failed. The integration reconnects on its own at the next cycle; look in the log for the reason.
 - **Values look shifted or wrong** — the gateway may shift addresses; try the **address offset** option. For an inverter other than the tested one, a register may differ — adjust it in a [custom register map](#custom-register-map).
+- **A number shows "unknown"** — the register could not be read (it may not exist on your firmware; the log says so after three failed attempts and the integration retries every 5 minutes) or it holds a value outside the entity's range.
 - **A control jumps back after a change** — the inverter rejected the value or reports a different one. The value read back from the inverter wins 5 seconds after the write; rejected writes are logged as warnings.
 - **Bus errors with a short scan interval** — raise the scan interval.
 

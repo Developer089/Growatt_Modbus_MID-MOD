@@ -8,7 +8,7 @@ Local Home Assistant integration for **Growatt MOD / MID TL3-XH three-phase hybr
 
 - **100% local** — nothing leaves your network.
 - **Sensors:** PV strings, grid import/export, load, battery power and SOC, daily and lifetime energy counters, BMS data and per-module data for up to six battery modules.
-- **Controls:** grid charge, export limit mode and rate, battery charge/discharge power, period mode.
+- **Controls:** grid charge, charge stop SOC (general and from grid), max charge power from grid, discharge stop SOC (on-grid and off-grid), export limit mode and rate, battery charge/discharge power, period mode.
 - **Guided setup** with a connection test: device name, host, port, unit ID and scan interval. Transport and address offset are in the options.
 - **Services** `write_register`, `write_registers` and `write_u32` for anything the entities do not cover.
 - A **YAML register map** you can replace with your own.
