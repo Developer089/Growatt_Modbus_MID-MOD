@@ -17,7 +17,7 @@ Local Home Assistant integration for **Growatt MOD / MID TL3-XH three-phase hybr
 - 100% **local polling** over Modbus TCP — nothing leaves your network.
 - **Config flow** with a connection test: device name, host, port, Modbus unit ID and scan interval. No YAML needed.
 - **Sensors** for PV strings, grid import/export, load, battery power and energy counters (usable in the Energy dashboard), BMS data and per-module data for up to six battery modules.
-- **Controls** as native entities: grid charge, charge and discharge stop SOC, grid charge limits, export limit mode and rate, battery charge/discharge power, period mode.
+- **Controls** as native entities: grid charge, charge and discharge stop SOC, grid charge limits, export limit mode and rate, battery charge/discharge power, mode of time period 1.
 - Driven by a human-readable **YAML register map** that you can replace with your own.
 - Low-level **services** to write any holding register.
 - **Diagnostics** download for bug reports (the host address is redacted).
@@ -82,7 +82,7 @@ Requires Home Assistant **2024.11** or newer.
 | **Scan interval (ms)** | `10000` | How often all registers are read, **50–20000 ms**. |
 | **YAML map path** | `EMBEDDED` | Leave as is to use the bundled map, or enter the path of your own map — see [Custom register map](#custom-register-map). |
 
-On submit the integration connects and reads one input register. *Cannot connect* means the TCP connection failed (host/port); *no response* means the gateway answered but the inverter did not (unit ID, wiring).
+On submit the integration connects and reads one input register (3000, then 0 if there is no answer); it never writes. Any answer from the inverter counts, including a Modbus error reply. *Cannot connect* means the TCP connection failed (host/port); *no response* means the gateway accepted the connection but nothing answered for this unit ID (unit ID, wiring).
 
 ### Options
 
@@ -91,9 +91,9 @@ Open the integration and select **Configure**. The entry reloads when you save.
 | Option | Default | Notes |
 |--------|---------|-------|
 | **Scan interval (ms)** | `10000` | 50–20000 ms. |
-| **Transport** | `tcp` | `tcp` is standard Modbus TCP. `rtutcp` (RTU frames over a raw TCP socket) is experimental and has not been tested with current `pymodbus` releases. |
+| **Transport** | `tcp` | `tcp` is standard Modbus TCP. `rtutcp` sends RTU frames over a TCP socket, for gateways that pass the serial data through unchanged. `rtutcp` was checked against `pymodbus` 3.0.2 to 3.16.2 with a local test server only; it has **not been tested with a real gateway or inverter**. |
 | **Address offset** | `0` | Subtracted from every register address before it is sent, for gateways that shift the map. |
-| **Baud rate / bits per byte / parity / stop bits** | `9600` / `8` / `N` / `1` | Only used by the `rtutcp` transport. |
+| **Baud rate / bits per byte / parity / stop bits** | `9600` / `8` / `N` / `1` | Kept for existing entries; **not used**. The serial settings belong to the gateway, not to the TCP connection. |
 
 ### Upgrading from older versions
 
@@ -101,7 +101,7 @@ Entries created by earlier versions keep working without being re-added: an old 
 
 ### How polling works
 
-Every cycle reads all holding and input registers of the map, grouped into as few requests as possible (22 requests with the bundled map). A block of registers that fails to answer does not affect the others. A very short scan interval means a lot of traffic on the RS485 bus; a few seconds is plenty for most uses. After a write, the written value is shown for 5 seconds before the value read back from the inverter takes over again.
+Every cycle reads all holding and input registers of the map, grouped into as few requests as possible (22 requests with the bundled map). A block of registers that fails to answer does not affect the others. If the inverter rejects a block, the block is read register by register, so one register missing on your firmware does not hide its neighbours; a register that keeps failing is retried every 5 minutes. A very short scan interval means a lot of traffic on the RS485 bus; a few seconds is plenty for most uses. After a write, the written value is shown for 5 seconds before the value read back from the inverter takes over again.
 
 ---
 
@@ -139,13 +139,17 @@ Entities for six battery modules are always created; disable the ones for module
 | Number | Charge Stop SOC | holding 3048 | 1 … 100 % |
 | Number | Charge Stop SOC from Grid | holding 3312 | 0 … 100 % |
 | Number | Max Charge Power from Grid | holding 3311 | 0 … 30 kW, step 0.1 |
-| Number | Discharge Stop SOC (off-grid) | holding 3037 | 1 … 100 % |
-| Number | Discharge Stop SOC (on-grid) | holding 3067 | 1 … 100 % |
-| Select | Period Mode | holding 3038–3039 (32-bit) | Load priority, Battery priority, Grid priority |
+| Number | Discharge Stop SOC (Grid First) | holding 3037 | 1 … 100 % |
+| Number | Discharge Stop SOC (Grid First, on-grid) | holding 3067 | 1 … 100 % |
+| Select | Period 1 Mode (full day) | holding 3038–3039 (32-bit) | Load priority, Battery priority, Grid priority — **rewrites time period 1**, see below |
 
 All controls are in the **Configuration** category of the device.
 
-A number shows the value read back from the inverter. If the register cannot be read, or holds a value outside the range above, the number shows **unknown** rather than a made-up value. The integration writes a setting only when you change it — never on startup or on its own.
+Controls show the value read back from the inverter. If a register cannot be read, the control shows **unknown** instead of the last value it had; a number also shows **unknown** when the register holds a value outside the range above. The integration writes a setting only when you change it — never on startup or on its own.
+
+**Period 1 Mode (full day)** is not a plain priority switch. Selecting an option rewrites **time period 1** as a whole: enabled, 00:00–23:59, with the chosen priority. Whatever period 1 held before — other times, or being disabled — is replaced. The entity shows **unknown** when period 1 holds anything other than one of these three full-day settings. Time periods 2–9 are not touched.
+
+**Discharge Stop SOC (Grid First)** and **Discharge Stop SOC (Grid First, on-grid)** are named after the protocol document: register 3037 is "Stop Discharge soc when Grid First" (V1.39 p46) and register 3067 is "Stop Discharge soc when Grid First and on-grid" (p48). Other community integrations label 3037 as the off-grid limit. Which of the two the MOD firmware uses in which situation is **unverified**.
 
 > **Writable settings are stored in the inverter's EEPROM**, which has a limited number of write cycles. Change them when something really changes — do **not** write them from an automation that runs in a tight loop (for example on every power reading). The same applies to the write services below.
 
@@ -157,7 +161,7 @@ A number shows the value read back from the inverter. If the register cannot be 
 To charge the battery from the grid, three things have to be true at the same time:
 
 1. **Grid Charge** is on. This allows the inverter to charge the battery from the AC side at all.
-2. A **battery-first period is active**. Set **Period Mode** to *Battery priority*; this writes time period 1 as enabled, 00:00–23:59, battery first. In load-first or grid-first operation the inverter does not charge from the grid.
+2. A **battery-first period is active**. Set **Period 1 Mode (full day)** to *Battery priority*. This rewrites time period 1 to enabled, 00:00–23:59, battery first, replacing whatever period 1 held. In load-first or grid-first operation the inverter does not charge from the grid.
 3. The battery is **below the charge limits** described next.
 
 Then set the limits:
@@ -170,21 +174,21 @@ Then set the limits:
 | Entity | Register | Unit | Range |
 |--------|----------|------|-------|
 | Grid Charge (switch) | holding 3049 | — | on / off |
-| Period Mode (select) | holding 3038–3039 | — | Load priority / Battery priority / Grid priority |
+| Period 1 Mode (full day) (select) | holding 3038–3039 | — | Load priority / Battery priority / Grid priority |
 | Charge Stop SOC | holding 3048 | % | 1–100 |
 | Charge Stop SOC from Grid | holding 3312 | % | 0–100 |
 | Max Charge Power from Grid | holding 3311 | kW (0.1 kW per count) | 0–30 |
 | Battery Charge Power | holding 3047 | % | 0–100 |
 
-To stop charging from the grid, turn **Grid Charge** off or set **Period Mode** back to *Load priority*.
+To stop charging from the grid, turn **Grid Charge** off or set **Period 1 Mode (full day)** back to *Load priority*.
 
 What you need to know before relying on it:
 
 - **Registers 3311 and 3312 are not in Growatt's public protocol (Modbus RTU Protocol II V1.39).** They come from other community integrations, where they were confirmed on a MOD 10KTL3-XH. Older firmware may not have them; the two entities then read 0 or are shown as unknown, and the rest of the integration keeps working.
 - **Max Charge Power from Grid is experimental.** Nobody has published a measurement showing that the charge power on a MOD actually follows register 3311.
 - An inverter on which the limit was never set can report 65535 (6553.5 kW) in register 3311. The entity then shows **unknown** until you enter a value; the integration does not write anything by itself.
-- **Period Mode on the newest firmware:** on firmware that reports VPP protocol 2.05, writes to the time-period registers 3038–3059 have been reported to be accepted and then revert within seconds. If Period Mode jumps back, this is the reason, and the period has to be set in the Growatt app instead.
-- Period Mode rewrites time period 1 as a whole (enabled, all day). A schedule you configured for period 1 elsewhere is replaced.
+- **Period 1 Mode (full day) on the newest firmware:** on firmware that reports VPP protocol 2.05, writes to the time-period registers 3038–3059 have been reported to be accepted and then revert within seconds. If Period 1 Mode (full day) jumps back, this is the reason, and the period has to be set in the Growatt app instead.
+- **Period 1 Mode (full day) replaces time period 1.** Selecting an option writes period 1 as enabled, 00:00–23:59, with the chosen priority; a night-only window or a disabled period 1 that you set elsewhere is overwritten, so grid charging is then allowed all day. The entity shows unknown while period 1 holds anything else.
 - **These settings are stored by the inverter.** Do not write them from fast automations; a few changes a day is what they are meant for.
 <!-- BATTERY-CHARGING-FROM-GRID:END -->
 
@@ -273,7 +277,7 @@ The EEPROM warning above applies to these services as well.
 - **"Connected, but no response"** — the gateway is reachable but the inverter does not answer: check the unit ID, the RS485 wiring (A/B swapped) and the serial settings of the gateway.
 - **Entities are unavailable** — the last poll failed. The integration reconnects on its own at the next cycle; look in the log for the reason.
 - **Values look shifted or wrong** — the gateway may shift addresses; try the **address offset** option. For an inverter other than the tested one, a register may differ — adjust it in a [custom register map](#custom-register-map).
-- **A number shows "unknown"** — the register could not be read (it may not exist on your firmware; the log says so after three failed attempts and the integration retries every 5 minutes) or it holds a value outside the entity's range.
+- **A control shows "unknown"** — the register could not be read (it may not exist on your firmware; the log says so after three failed attempts and the integration retries every 5 minutes), a number holds a value outside the entity's range, or time period 1 holds a schedule other than the three full-day settings.
 - **A control jumps back after a change** — the inverter rejected the value or reports a different one. The value read back from the inverter wins 5 seconds after the write; rejected writes are logged as warnings.
 - **Bus errors with a short scan interval** — raise the scan interval.
 

@@ -17,7 +17,7 @@ Lokální integrace Home Assistantu pro **třífázové hybridní měniče Growa
 - 100% **lokální čtení** přes Modbus TCP — žádná data neopouštějí vaši síť.
 - **Průvodce nastavením** s testem spojení: název zařízení, adresa, port, Modbus Unit ID a interval čtení. Bez úprav YAML.
 - **Senzory** pro FV stringy, odběr a dodávku do sítě, spotřebu, výkon baterie a čítače energie (použitelné v panelu Energie), data z BMS a data jednotlivých bateriových modulů (až šest).
-- **Ovládání** jako nativní entity: nabíjení ze sítě, SOC pro ukončení nabíjení a vybíjení, limity nabíjení ze sítě, režim a míra omezení přetoků, nabíjecí a vybíjecí výkon baterie, režim časového úseku.
+- **Ovládání** jako nativní entity: nabíjení ze sítě, SOC pro ukončení nabíjení a vybíjení, limity nabíjení ze sítě, režim a míra omezení přetoků, nabíjecí a vybíjecí výkon baterie, režim časového úseku 1.
 - Řízeno čitelnou **YAML mapou registrů**, kterou můžete nahradit vlastní.
 - Nízkoúrovňové **služby** pro zápis do libovolného holding registru.
 - Stažení **diagnostiky** pro hlášení chyb (adresa zařízení je v ní skrytá).
@@ -82,7 +82,7 @@ Knihovnu `pymodbus` nainstaluje Home Assistant automaticky podle manifestu.
 | **Interval čtení (ms)** | `10000` | Jak často se čtou všechny registry, **50–20000 ms**. |
 | **Cesta k YAML mapě** | `EMBEDDED` | Ponechte beze změny pro přiloženou mapu, nebo zadejte cestu k vlastní mapě — viz [Vlastní mapa registrů](#vlastní-mapa-registrů). |
 
-Po odeslání se integrace připojí a přečte jeden input registr. *Nelze se připojit* znamená, že selhalo TCP spojení (adresa/port); *neodpovídá* znamená, že převodník odpověděl, ale měnič ne (Unit ID, zapojení).
+Po odeslání se integrace připojí a přečte jeden input registr (3000, a pokud nepřijde odpověď, pak 0); nikdy nezapisuje. Počítá se jakákoli odpověď měniče, i chybová odpověď Modbus. *Nelze se připojit* znamená, že selhalo TCP spojení (adresa/port); *neodpovídá* znamená, že převodník spojení přijal, ale pro toto Unit ID nic neodpovědělo (Unit ID, zapojení).
 
 ### Možnosti
 
@@ -91,9 +91,9 @@ Otevřete integraci a zvolte **Nastavit**. Po uložení se integrace znovu načt
 | Možnost | Výchozí | Poznámky |
 |---------|---------|----------|
 | **Interval čtení (ms)** | `10000` | 50–20000 ms. |
-| **Typ přenosu** | `tcp` | `tcp` je standardní Modbus TCP. `rtutcp` (RTU rámce přes holý TCP socket) je experimentální a nebyl testován s aktuálními verzemi `pymodbus`. |
+| **Typ přenosu** | `tcp` | `tcp` je standardní Modbus TCP. `rtutcp` posílá RTU rámce přes TCP socket, pro převodníky, které sériová data předávají beze změny. `rtutcp` byl ověřen s `pymodbus` 3.0.2 až 3.16.2 pouze proti lokálnímu testovacímu serveru; **nebyl testován se skutečným převodníkem ani měničem**. |
 | **Posun adres** | `0` | Odečte se od každé adresy registru před odesláním; pro převodníky, které mapu posouvají. |
-| **Přenosová rychlost / bitů na bajt / parita / stop bity** | `9600` / `8` / `N` / `1` | Používá jen přenos `rtutcp`. |
+| **Přenosová rychlost / bitů na bajt / parita / stop bity** | `9600` / `8` / `N` / `1` | Ponecháno kvůli stávajícím záznamům; **nepoužívá se**. Nastavení sériové linky patří převodníku, ne TCP spojení. |
 
 ### Přechod ze starších verzí
 
@@ -101,7 +101,7 @@ Záznamy vytvořené staršími verzemi fungují dál bez nutnosti integraci př
 
 ### Jak probíhá čtení
 
-V každém cyklu se čtou všechny holding a input registry z mapy, seskupené do co nejmenšího počtu požadavků (22 požadavků s přiloženou mapou). Blok registrů, který neodpoví, neovlivní ostatní. Velmi krátký interval čtení znamená velký provoz na sběrnici RS485; pro většinu použití stačí několik sekund. Po zápisu se 5 sekund zobrazuje zapsaná hodnota, potom opět hodnota přečtená z měniče.
+V každém cyklu se čtou všechny holding a input registry z mapy, seskupené do co nejmenšího počtu požadavků (22 požadavků s přiloženou mapou). Blok registrů, který neodpoví, neovlivní ostatní. Pokud měnič blok odmítne, čte se blok po jednotlivých registrech, takže jeden registr chybějící ve vašem firmwaru neskryje své sousedy; registr, který selhává opakovaně, se zkouší znovu každých 5 minut. Velmi krátký interval čtení znamená velký provoz na sběrnici RS485; pro většinu použití stačí několik sekund. Po zápisu se 5 sekund zobrazuje zapsaná hodnota, potom opět hodnota přečtená z měniče.
 
 ---
 
@@ -139,13 +139,17 @@ Entity pro šest bateriových modulů se vytvářejí vždy; ty pro moduly, kter
 | Číslo | Charge Stop SOC | holding 3048 | 1 … 100 % |
 | Číslo | Charge Stop SOC from Grid | holding 3312 | 0 … 100 % |
 | Číslo | Max Charge Power from Grid | holding 3311 | 0 … 30 kW, krok 0,1 |
-| Číslo | Discharge Stop SOC (off-grid) | holding 3037 | 1 … 100 % |
-| Číslo | Discharge Stop SOC (on-grid) | holding 3067 | 1 … 100 % |
-| Výběr | Period Mode | holding 3038–3039 (32 bitů) | Load priority, Battery priority, Grid priority |
+| Číslo | Discharge Stop SOC (Grid First) | holding 3037 | 1 … 100 % |
+| Číslo | Discharge Stop SOC (Grid First, on-grid) | holding 3067 | 1 … 100 % |
+| Výběr | Period 1 Mode (full day) | holding 3038–3039 (32 bitů) | Load priority, Battery priority, Grid priority — **přepisuje časový úsek 1**, viz níže |
 
 Všechny ovládací prvky jsou v kategorii **Konfigurace** daného zařízení.
 
-Číslo zobrazuje hodnotu přečtenou zpět z měniče. Pokud registr nelze přečíst nebo obsahuje hodnotu mimo výše uvedený rozsah, číslo zobrazí **neznámý** stav místo vymyšlené hodnoty. Integrace zapisuje nastavení jen tehdy, když ho změníte — nikdy při startu ani sama od sebe.
+Ovládací prvky zobrazují hodnotu přečtenou zpět z měniče. Pokud registr nelze přečíst, prvek zobrazí **neznámý** stav místo poslední hodnoty, kterou měl; číslo zobrazí **neznámý** stav také tehdy, když registr obsahuje hodnotu mimo výše uvedený rozsah. Integrace zapisuje nastavení jen tehdy, když ho změníte — nikdy při startu ani sama od sebe.
+
+**Period 1 Mode (full day)** není prostý přepínač priority. Výběr možnosti přepíše **časový úsek 1** jako celek: povolený, 00:00–23:59, se zvolenou prioritou. Cokoli úsek 1 obsahoval předtím — jiné časy nebo zakázaný stav — se nahradí. Entita zobrazuje **neznámý** stav, když úsek 1 obsahuje cokoli jiného než jedno z těchto tří celodenních nastavení. Časové úseky 2–9 zůstávají beze změny.
+
+**Discharge Stop SOC (Grid First)** a **Discharge Stop SOC (Grid First, on-grid)** jsou pojmenovány podle dokumentace protokolu: registr 3037 je „Stop Discharge soc when Grid First" (V1.39 s. 46) a registr 3067 je „Stop Discharge soc when Grid First and on-grid" (s. 48). Jiné komunitní integrace označují 3037 jako mez pro ostrovní provoz (off-grid). Který z obou registrů firmware MOD v které situaci používá, **není ověřeno**.
 
 > **Zapisovatelná nastavení se ukládají do EEPROM měniče**, která má omezený počet zápisových cyklů. Měňte je, když se opravdu něco mění — **nezapisujte** je z automatizace, která běží v těsné smyčce (například při každé změně výkonu). Totéž platí pro služby zápisu uvedené níže.
 
@@ -157,7 +161,7 @@ Všechny ovládací prvky jsou v kategorii **Konfigurace** daného zařízení.
 Aby se baterie nabíjela ze sítě, musí současně platit tři věci:
 
 1. **Grid Charge** je zapnuto. Tím se měniči vůbec povolí nabíjet baterii ze strany AC.
-2. Je aktivní **časový úsek s prioritou baterie**. Nastavte **Period Mode** na *Battery priority*; tím se časový úsek 1 zapíše jako povolený, 00:00–23:59, s prioritou baterie. V režimu priority zátěže nebo priority sítě měnič ze sítě nenabíjí.
+2. Je aktivní **časový úsek s prioritou baterie**. Nastavte **Period 1 Mode (full day)** na *Battery priority*. Tím se časový úsek 1 přepíše na povolený, 00:00–23:59, s prioritou baterie, a nahradí se cokoli, co úsek 1 obsahoval. V režimu priority zátěže nebo priority sítě měnič ze sítě nenabíjí.
 3. Baterie je **pod limity nabíjení** popsanými dále.
 
 Potom nastavte limity:
@@ -170,21 +174,21 @@ Potom nastavte limity:
 | Entita | Registr | Jednotka | Rozsah |
 |--------|---------|----------|--------|
 | Grid Charge (přepínač) | holding 3049 | — | zapnuto / vypnuto |
-| Period Mode (výběr) | holding 3038–3039 | — | Load priority / Battery priority / Grid priority |
+| Period 1 Mode (full day) (výběr) | holding 3038–3039 | — | Load priority / Battery priority / Grid priority |
 | Charge Stop SOC | holding 3048 | % | 1–100 |
 | Charge Stop SOC from Grid | holding 3312 | % | 0–100 |
 | Max Charge Power from Grid | holding 3311 | kW (0,1 kW na jednotku) | 0–30 |
 | Battery Charge Power | holding 3047 | % | 0–100 |
 
-Nabíjení ze sítě ukončíte vypnutím **Grid Charge** nebo vrácením **Period Mode** na *Load priority*.
+Nabíjení ze sítě ukončíte vypnutím **Grid Charge** nebo vrácením **Period 1 Mode (full day)** na *Load priority*.
 
 Co je třeba vědět, než se na to spolehnete:
 
 - **Registry 3311 a 3312 nejsou ve veřejném protokolu Growatt (Modbus RTU Protocol II V1.39).** Pocházejí z jiných komunitních integrací, kde byly potvrzeny na měniči MOD 10KTL3-XH. Starší firmware je mít nemusí; obě entity pak čtou 0 nebo se zobrazí jako neznámé a zbytek integrace funguje dál.
 - **Max Charge Power from Grid je experimentální.** Nikdo nezveřejnil měření, které by ukázalo, že se nabíjecí výkon na měniči MOD registrem 3311 skutečně řídí.
 - Měnič, na kterém limit nebyl nikdy nastaven, může v registru 3311 hlásit 65535 (6553,5 kW). Entita pak zobrazuje **neznámý** stav, dokud nezadáte hodnotu; integrace sama nic nezapisuje.
-- **Period Mode na nejnovějším firmwaru:** u firmwaru, který hlásí protokol VPP 2.05, bylo zaznamenáno, že zápisy do registrů časových úseků 3038–3059 jsou přijaty a během několika sekund se vrátí zpět. Pokud Period Mode přeskakuje zpět, je to tímto a časový úsek je třeba nastavit v aplikaci Growatt.
-- Period Mode přepisuje časový úsek 1 jako celek (povolený, celý den). Rozvrh, který jste pro úsek 1 nastavili jinde, se nahradí.
+- **Period 1 Mode (full day) na nejnovějším firmwaru:** u firmwaru, který hlásí protokol VPP 2.05, bylo zaznamenáno, že zápisy do registrů časových úseků 3038–3059 jsou přijaty a během několika sekund se vrátí zpět. Pokud Period 1 Mode (full day) přeskakuje zpět, je to tímto a časový úsek je třeba nastavit v aplikaci Growatt.
+- **Period 1 Mode (full day) nahrazuje časový úsek 1.** Výběr možnosti zapíše úsek 1 jako povolený, 00:00–23:59, se zvolenou prioritou; pouze noční okno nebo zakázaný úsek 1, který jste nastavili jinde, se přepíše, takže nabíjení ze sítě je pak povoleno celý den. Entita zobrazuje neznámý stav, dokud úsek 1 obsahuje cokoli jiného.
 - **Tato nastavení si měnič ukládá.** Nezapisujte je z rychlých automatizací; jsou určena pro několik změn denně.
 <!-- BATTERY-CHARGING-FROM-GRID:END -->
 
@@ -273,7 +277,7 @@ Výše uvedené varování o EEPROM platí i pro tyto služby.
 - **„Připojeno, ale neodpovídá"** — převodník je dosažitelný, ale měnič neodpovídá: zkontrolujte Unit ID, zapojení RS485 (prohozené A/B) a nastavení sériové linky převodníku.
 - **Entity jsou nedostupné** — poslední čtení selhalo. Integrace se v dalším cyklu sama znovu připojí; důvod hledejte v logu.
 - **Hodnoty vypadají posunutě nebo špatně** — převodník možná posouvá adresy; zkuste možnost **Posun adres**. U jiného než testovaného měniče se může některý registr lišit — upravte ho ve [vlastní mapě registrů](#vlastní-mapa-registrů).
-- **Číslo zobrazuje „neznámý"** — registr se nepodařilo přečíst (váš firmware ho mít nemusí; log to oznámí po třech neúspěšných pokusech a integrace to zkouší znovu každých 5 minut), nebo obsahuje hodnotu mimo rozsah entity.
+- **Ovládací prvek zobrazuje „neznámý"** — registr se nepodařilo přečíst (váš firmware ho mít nemusí; log to oznámí po třech neúspěšných pokusech a integrace to zkouší znovu každých 5 minut), číslo obsahuje hodnotu mimo rozsah entity, nebo časový úsek 1 obsahuje jiný rozvrh než tři celodenní nastavení.
 - **Ovládací prvek po změně přeskočí zpět** — měnič hodnotu odmítl nebo hlásí jinou. Hodnota přečtená z měniče má přednost 5 sekund po zápisu; odmítnuté zápisy se logují jako varování.
 - **Chyby na sběrnici při krátkém intervalu čtení** — interval čtení prodlužte.
 
