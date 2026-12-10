@@ -1,10 +1,11 @@
 
 from __future__ import annotations
 import logging
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform, CONF_HOST, CONF_PORT
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from .const import (
     DOMAIN, CONF_UNIT_ID, CONF_SCAN_INTERVAL, DEFAULT_SCAN_SECONDS,
     DEFAULT_PORT, DEFAULT_UNIT_ID, CONF_MAPPING_PATH,
@@ -15,6 +16,7 @@ from .const import (
 )
 from .coordinator import GrowattModbusCoordinator, RegisterDef
 from .mapping import load_register_mapping
+from .planner import registers_to_read
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SWITCH, Platform.SELECT, Platform.NUMBER]
 
@@ -68,6 +70,24 @@ def _auto_inject_readbacks(sensors: list[dict], controls: list[dict]) -> tuple[l
             c.setdefault("read_factor", 1.0)
     return sensors, controls
 
+def _enabled_entities(hass: HomeAssistant, entry: ConfigEntry) -> dict[tuple[str, str], bool]:
+    """(domain, unique id from the map) -> enabled, for this entry's entities in the registry."""
+    prefix = f"{entry.entry_id}_"
+    return {
+        (e.domain, e.unique_id[len(prefix):]): e.disabled_by is None
+        for e in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        if e.unique_id.startswith(prefix)
+    }
+
+def _update_read_plan(hass: HomeAssistant, entry: ConfigEntry, coordinator: GrowattModbusCoordinator,
+                      registers: list[RegisterDef], controls: list[dict]) -> None:
+    """Poll only the registers of enabled entities."""
+    coordinator.set_read_registers(registers_to_read(registers, controls, _enabled_entities(hass, entry)))
+    info = coordinator.read_plan
+    _LOGGER.debug("Read plan: %s requests, %s registers per cycle (%s values; %s requests with all entities enabled): %s",
+                  info["requests_per_cycle"], info["registers_per_cycle"], info["values"],
+                  info["requests_if_all_enabled"], ", ".join(info["blocks"]))
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     host = entry.data[CONF_HOST]
     port = entry.data.get(CONF_PORT, DEFAULT_PORT)
@@ -103,6 +123,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = {"coordinator": coordinator, "registers": registers, "controls": controls_cfg}
+    # Read only what enabled entities need. Entities not in the registry yet (first setup)
+    # count with their default, so disabled-by-default sensors are not read.
+    _update_read_plan(hass, entry, coordinator, registers, controls_cfg)
+
+    @callback
+    def _registry_updated(event: Event) -> None:
+        # Enabling an entity reloads the entry (Home Assistant does that); disabling or
+        # removing one does not, so the plan is rebuilt here.
+        data = event.data
+        if data.get("action") == "update":
+            if "disabled_by" not in data.get("changes", {}):
+                return
+            ent = er.async_get(hass).async_get(data.get("entity_id", ""))
+            if ent is None or ent.config_entry_id != entry.entry_id:
+                return
+        elif data.get("action") != "remove":
+            return
+        _update_read_plan(hass, entry, coordinator, registers, controls_cfg)
+    entry.async_on_unload(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _registry_updated))
+
     await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Options (scan interval, transport, offset...) are read at setup, so apply them by reloading.

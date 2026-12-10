@@ -22,6 +22,8 @@ async def async_get_config_entry_diagnostics(
             "available": coordinator.available,
             "register_count": len(coordinator._registers),
             "holding_cache_size": len(coordinator._hold_cache),
+            # Requests and registers read per cycle (only registers of enabled entities).
+            "read_plan": coordinator.read_plan,
         },
         "data": {
             k: v for k, v in (coordinator.data or {}).items()

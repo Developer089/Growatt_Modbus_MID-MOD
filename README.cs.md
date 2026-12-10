@@ -101,7 +101,7 @@ Záznamy vytvořené staršími verzemi fungují dál bez nutnosti integraci př
 
 ### Jak probíhá čtení
 
-V každém cyklu se čtou všechny holding a input registry z mapy, seskupené do co nejmenšího počtu požadavků (22 požadavků s přiloženou mapou). Blok registrů, který neodpoví, neovlivní ostatní. Pokud měnič blok odmítne, čte se blok po jednotlivých registrech, takže jeden registr chybějící ve vašem firmwaru neskryje své sousedy; registr, který selhává opakovaně, se zkouší znovu každých 5 minut. Velmi krátký interval čtení znamená velký provoz na sběrnici RS485; pro většinu použití stačí několik sekund. Po zápisu se 5 sekund zobrazuje zapsaná hodnota, potom opět hodnota přečtená z měniče.
+V každém cyklu se čtou jen registry, které patří nějaké **povolené** entitě (počítá se i ovládací prvek: potřebuje svůj registr zpětného čtení). **Zakažte entity, které nepotřebujete – jejich registry se pak nečtou.** Registry se seskupují do co nejmenšího počtu požadavků: jeden požadavek pokryje až 125 registrů a může zahrnout i nepoužité registry mezi nimi, protože na pomalé sběrnici RS485 stojí každý další požadavek mnohem víc než pár slov navíc (8 požadavků, když je povoleno vše z přiložené mapy). Počet požadavků a registrů za cyklus je v souboru diagnostiky a v logu na úrovni debug. Blok registrů, který neodpoví, neovlivní ostatní. Pokud měnič blok odmítne, čte se blok po jednotlivých registrech, takže jeden registr chybějící ve vašem firmwaru neskryje své sousedy; registr, který selhává opakovaně, se zkouší znovu každých 5 minut. Velmi krátký interval čtení znamená velký provoz na sběrnici RS485; pro většinu použití stačí několik sekund. Po zápisu se 5 sekund zobrazuje zapsaná hodnota, potom opět hodnota přečtená z měniče.
 
 ---
 

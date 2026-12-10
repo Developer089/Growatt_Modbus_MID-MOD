@@ -10,6 +10,7 @@ import logging
 from .const import DOMAIN
 from .coordinator import GrowattModbusCoordinator, RegisterDef
 from .device_helper import build_device_info, parse_entity_category
+from .planner import sensor_enabled_default
 _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -31,8 +32,9 @@ class GrowattRegisterSensor(CoordinatorEntity[dict[str, Any]], SensorEntity):
         uid = reg.unique_id or f"s_{reg.address}"
         self._attr_unique_id = f"{entry.entry_id}_{uid}"
         self._attr_name = reg.name
-        # Hide auto-generated readback sensors from UI by default
-        if uid.startswith("rb_"):
+        # Hide auto-generated readback sensors from UI by default (the read plan in
+        # planner.py uses the same rule for entities not yet in the registry).
+        if not sensor_enabled_default(uid):
             self._attr_entity_registry_enabled_default = False
         self._attr_device_info = build_device_info(entry)
         self._attr_native_unit_of_measurement = reg.unit_of_measurement
