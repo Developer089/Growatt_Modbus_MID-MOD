@@ -7,6 +7,7 @@ from typing import Any, Dict, List, DefaultDict, Optional
 from collections import defaultdict
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from .planner import plan_reads, plan_summary
 _LOGGER = logging.getLogger(__name__)
 
 try:
@@ -112,9 +113,10 @@ class RegisterDef:
 
 class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """
-    First cycle after startup: HOLDING registers are read FIRST (one-time).
-    Next cycles: only INPUTs are polled; holdings come from cache.
-    Writes update cache immediately (16b & 32b) and trigger UI refresh.
+    Every cycle reads the registers of the read plan (holdings first, then inputs): by
+    default all registers of the map, after `set_read_registers` only those of enabled
+    entities. Writes update the cache immediately (16b & 32b) and trigger a UI refresh;
+    they work for any address, read or not.
     """
     def __init__(self, hass: HomeAssistant, host: str, port: int, unit_id: int, registers, scan_interval_ms: int, transport="tcp", serial_params=None, address_offset: int = 0) -> None:
         super().__init__(hass, _LOGGER, name="growatt_modbus coordinator", update_interval=timedelta(milliseconds=scan_interval_ms))
@@ -144,6 +146,18 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for r in self._registers:
             if r.register_type == "holding":
                 self._hold_regs_by_addr[int(r.address)].append(r)
+        self.set_read_registers(self._registers)
+
+    def set_read_registers(self, registers) -> None:
+        """Poll only these register definitions from the next cycle on."""
+        self._plan = plan_reads(registers)
+
+    @property
+    def read_plan(self) -> dict[str, Any]:
+        """Requests and registers per cycle, for diagnostics and the log."""
+        info = plan_summary(self._plan)
+        info["requests_if_all_enabled"] = len(plan_reads(self._registers))
+        return info
 
     @property
     def available(self) -> bool:
@@ -173,20 +187,18 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 result: dict[str, Any] = {}
                 self._cycle_failed: list[tuple] = []; self._cycle_ok: list[tuple] = []
                 self._cycle_silent = 0   # reads in a row that got no answer at all
-                inputs = [r for r in self._registers if r.register_type == "input"]
-                holdings = [r for r in self._registers if r.register_type == "holding"]
-
-                # Read ALL registers every cycle (holdings + inputs)
-                if holdings:
-                    await self._read_grouped(holdings, result, self._read_holding)
-                    for r in holdings:
-                        self._hold_cache[r.unique_id] = result.get(r.unique_id)
-                if inputs:
-                    await self._read_grouped(inputs, result, self._read_input)
+                plan = self._plan
+                # The plan lists holding blocks before input blocks.
+                for rtype, start, end, regs in plan:
+                    fn = self._read_holding if rtype == "holding" else self._read_input
+                    await self._read_window(fn, result, start, end, regs)
+                    if rtype == "holding":
+                        for r in regs:
+                            self._hold_cache[r.unique_id] = result.get(r.unique_id)
 
                 # One unreadable window must not take the others down, but if nothing at all
                 # could be read the inverter is not answering: fail the update.
-                if self._registers and not self._cycle_ok:
+                if plan and not self._cycle_ok:
                     # A unit that refuses everything is not a case of single missing
                     # registers: stop reading register by register for a while.
                     self._window_split.clear(); self._no_split_until = time.monotonic() + self._window_retry_s
@@ -212,15 +224,6 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     await close_client(self._client)
                     self._client = None
                 raise UpdateFailed(err) from err
-
-    async def _read_grouped(self, regs: list[RegisterDef], out: dict[str, Any], fn):
-        regs = sorted(regs, key=lambda r: r.address)
-        GAP = 4; start=None; end=None; acc=[]
-        for r in regs:
-            if start is None: start=r.address; end=r.address+r.count; acc=[r]; continue
-            if r.address <= end+GAP: end=max(end, r.address+r.count); acc.append(r)
-            else: await self._read_window(fn, out, start, end, acc); start=r.address; end=r.address+r.count; acc=[r]
-        if start is not None: await self._read_window(fn, out, start, end, acc)
 
     def _note_window_results(self) -> None:
         """Bookkeeping after a cycle in which at least one window answered."""
