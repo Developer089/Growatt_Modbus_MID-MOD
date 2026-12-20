@@ -7,8 +7,15 @@ Lokální integrace Home Assistantu pro **třífázové hybridní měniče Growa
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
 [![Integration](https://img.shields.io/badge/type-local__polling-brightgreen.svg)](#)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00.svg?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/developer089)
+[![SolarML pilot](https://img.shields.io/badge/SolarML-pilotn%C3%AD%20program-F7B500.svg)](https://solarml.cz/pilot?utm_source=github&utm_medium=readme&utm_campaign=growatt)
 
 > Toto je **vlastní repozitář**. Není ve výchozím katalogu, takže ho přidáte odkazem — viz [Instalace](#instalace).
+
+## Chytřejší řízení se SolarML (pilotní program)
+
+SolarML je doplněk pro Home Assistant, který podle předpovědi výroby FVE, spotřeby domácnosti a cen elektřiny plánuje a řídí baterii, měnič, wallbox a ohřev. U měničů Growatt MOD / MID TL3-XH zatím komunikuje s měničem přes vlastní spojení Modbus TCP, ne přes entity této integrace: nabíjení ze sítě, držení baterie a prodej do sítě plánuje přes časová okna Battery First a Grid First. Čtení je ověřené na měniči MOD TL3-XH s baterií APX; řízení se zatím ověřuje. Integrace zůstává plně použitelná i bez SolarML.
+
+Hledáme pilotní testery s měniči Growatt. **[Přihlásit se do pilotu →](https://solarml.cz/pilot?utm_source=github&utm_medium=readme&utm_campaign=growatt)**
 
 ---
 
