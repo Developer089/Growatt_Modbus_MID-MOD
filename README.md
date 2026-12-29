@@ -68,7 +68,7 @@ Requires Home Assistant **2024.11** or newer.
 
 ### Manual installation
 
-1. Copy the folder `custom_components/growatt_modbus` from this repository into your Home Assistant configuration directory, so that you end up with `/config/custom_components/growatt_modbus/`.
+1. Copy the folder `custom_components/growatt_mid_mod` from this repository into your Home Assistant configuration directory, so that you end up with `/config/custom_components/growatt_mid_mod/`.
 2. **Restart Home Assistant.**
 3. Add the integration via **Settings ▸ Devices & Services ▸ Add Integration → "Growatt MOD/MID Modbus TCP"**.
 
@@ -101,6 +101,19 @@ Open the integration and select **Configure**. The entry reloads when you save.
 | **Transport** | `tcp` | `tcp` is standard Modbus TCP. `rtutcp` sends RTU frames over a TCP socket, for gateways that pass the serial data through unchanged. `rtutcp` was checked against `pymodbus` 3.0.2 to 3.16.2 with a local test server only; it has **not been tested with a real gateway or inverter**. |
 | **Address offset** | `0` | Subtracted from every register address before it is sent, for gateways that shift the map. |
 | **Baud rate / bits per byte / parity / stop bits** | `9600` / `8` / `N` / `1` | Kept for existing entries; **not used**. The serial settings belong to the gateway, not to the TCP connection. |
+
+### Upgrading from 1.x to 2.0
+
+Version 2.0.0 renames the integration's domain from `growatt_modbus` to `growatt_mid_mod`, because other Growatt integrations already use the old name. Home Assistant treats it as a new integration, so the inverter has to be added again:
+
+1. Note your settings: device name, host, port, unit ID, scan interval, map path and options, and any entities you renamed, enabled or disabled.
+2. Delete the old entry under **Settings ▸ Devices & Services**. Do not keep both, or two integrations will poll the same gateway.
+3. Install 2.0.0. If the folder `/config/custom_components/growatt_modbus` is still there and no other integration uses it, delete it.
+4. **Restart Home Assistant** and add **Growatt MOD/MID Modbus TCP** again with the same device name.
+5. Check that the entity IDs match the ones in your dashboards and automations, and repeat your changes to entities.
+6. In automations and scripts, change the actions `growatt_modbus.…` to `growatt_mid_mod.…`. In the logger configuration, use `custom_components.growatt_mid_mod`.
+
+A custom register map keeps working; enter its path again.
 
 ### Upgrading from older versions
 
@@ -205,7 +218,7 @@ What you need to know before relying on it:
 
 The integration is driven by a YAML map. To use your own instead of the bundled one:
 
-1. Copy `custom_components/growatt_modbus/map.yaml` to a place that survives updates, for example `/config/growatt_modbus_map.yaml`, and edit it.
+1. Copy `custom_components/growatt_mid_mod/map.yaml` to a place that survives updates, for example `/config/growatt_mid_mod_map.yaml`, and edit it.
 2. Enter that path in the **YAML map path** field when you add the integration.
 
 Things to know:
@@ -250,7 +263,7 @@ controls:
 
 A control on a holding register without `read_unique_id` automatically gets a hidden read-back sensor (`rb_<unique_id>`), so it shows the value stored in the inverter.
 
-The service `growatt_modbus.log_mapping` writes the map that is actually in use to the log at `info` level (enable it with the logger configuration under [Troubleshooting](#troubleshooting)).
+The service `growatt_mid_mod.log_mapping` writes the map that is actually in use to the log at `info` level (enable it with the logger configuration under [Troubleshooting](#troubleshooting)).
 
 ---
 
@@ -258,15 +271,15 @@ The service `growatt_modbus.log_mapping` writes the map that is actually in use 
 
 | Service | Fields | What it does |
 |---------|--------|--------------|
-| `growatt_modbus.write_register` | `address`, `value` (0–65535) | Writes one holding register (function code 06). |
-| `growatt_modbus.write_registers` | `address`, `values` (list) | Writes consecutive holding registers (function code 16). |
-| `growatt_modbus.write_u32` | `address`, `value` (0–4294967295), `word_order` (`high_low` default, or `low_high`) | Writes a 32-bit value into two registers. |
-| `growatt_modbus.log_mapping` | — | Logs the path of the active map and the resulting sensors and controls (log level `info`). |
+| `growatt_mid_mod.write_register` | `address`, `value` (0–65535) | Writes one holding register (function code 06). |
+| `growatt_mid_mod.write_registers` | `address`, `values` (list) | Writes consecutive holding registers (function code 16). |
+| `growatt_mid_mod.write_u32` | `address`, `value` (0–4294967295), `word_order` (`high_low` default, or `low_high`) | Writes a 32-bit value into two registers. |
+| `growatt_mid_mod.log_mapping` | — | Logs the path of the active map and the resulting sensors and controls (log level `info`). |
 
 Addresses are the register numbers from the protocol document; the address offset from the options is applied for you.
 
 ```yaml
-action: growatt_modbus.write_register
+action: growatt_mid_mod.write_register
 data:
   address: 3047
   value: 50
@@ -293,7 +306,7 @@ Debug logging:
 ```yaml
 logger:
   logs:
-    custom_components.growatt_modbus: debug
+    custom_components.growatt_mid_mod: debug
     pymodbus: debug
 ```
 
