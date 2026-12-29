@@ -1,5 +1,5 @@
 {
-  "domain": "growatt_modbus",
+  "domain": "growatt_mid_mod",
   "name": "Growatt MOD/MID Modbus TCP",
   "codeowners": [
     "@Developer089"
@@ -11,10 +11,10 @@
   "issue_tracker": "https://github.com/Developer089/Growatt_Modbus_MID-MOD/issues",
   "loggers": [
     "pymodbus",
-    "custom_components.growatt_modbus"
+    "custom_components.growatt_mid_mod"
   ],
   "requirements": [
     "pymodbus>=3.0.0"
   ],
-  "version": "1.2.0"
+  "version": "2.0.0"
 }

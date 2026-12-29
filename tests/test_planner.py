@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-PKG = Path(__file__).resolve().parent.parent / "custom_components" / "growatt_modbus"
+PKG = Path(__file__).resolve().parent.parent / "custom_components" / "growatt_mid_mod"
 
 # Load planner.py directly: importing the package would import Home Assistant.
 _spec = importlib.util.spec_from_file_location("growatt_planner", PKG / "planner.py")

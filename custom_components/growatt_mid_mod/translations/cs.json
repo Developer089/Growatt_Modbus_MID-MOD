@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Připojit Growatt MOD/MID přes Modbus TCP",
-        "description": "Zadejte údaje pro připojení přes Modbus TCP. Chcete-li použít vlastní mapu registrů, uložte ji například jako /config/growatt_modbus_map.yaml a tuto cestu zadejte níže.",
+        "description": "Zadejte údaje pro připojení přes Modbus TCP. Chcete-li použít vlastní mapu registrů, uložte ji například jako /config/growatt_mid_mod_map.yaml a tuto cestu zadejte níže.",
         "data": {
           "device_name": "Název zařízení",
           "host": "Host (IP adresa)",

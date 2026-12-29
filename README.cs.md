@@ -68,7 +68,7 @@ Vyžaduje Home Assistant **2024.11** nebo novější.
 
 ### Ruční instalace
 
-1. Zkopírujte složku `custom_components/growatt_modbus` z tohoto repozitáře do konfiguračního adresáře Home Assistantu, aby vznikla cesta `/config/custom_components/growatt_modbus/`.
+1. Zkopírujte složku `custom_components/growatt_mid_mod` z tohoto repozitáře do konfiguračního adresáře Home Assistantu, aby vznikla cesta `/config/custom_components/growatt_mid_mod/`.
 2. **Restartujte Home Assistant.**
 3. Přidejte integraci přes **Nastavení ▸ Zařízení a služby ▸ Přidat integraci → „Growatt MOD/MID Modbus TCP"**.
 
@@ -101,6 +101,19 @@ Otevřete integraci a zvolte **Nastavit**. Po uložení se integrace znovu načt
 | **Typ přenosu** | `tcp` | `tcp` je standardní Modbus TCP. `rtutcp` posílá RTU rámce přes TCP socket, pro převodníky, které sériová data předávají beze změny. `rtutcp` byl ověřen s `pymodbus` 3.0.2 až 3.16.2 pouze proti lokálnímu testovacímu serveru; **nebyl testován se skutečným převodníkem ani měničem**. |
 | **Posun adres** | `0` | Odečte se od každé adresy registru před odesláním; pro převodníky, které mapu posouvají. |
 | **Přenosová rychlost / bitů na bajt / parita / stop bity** | `9600` / `8` / `N` / `1` | Ponecháno kvůli stávajícím záznamům; **nepoužívá se**. Nastavení sériové linky patří převodníku, ne TCP spojení. |
+
+### Přechod z verze 1.x na 2.0
+
+Verze 2.0.0 mění doménu integrace z `growatt_modbus` na `growatt_mid_mod`, protože původní název už používají jiné integrace pro Growatt. Home Assistant ji bere jako novou integraci, střídač je proto potřeba přidat znovu:
+
+1. Poznamenejte si nastavení: název zařízení, adresu, port, Unit ID, interval čtení, cestu k mapě a volby. Také entity, které jste přejmenovali, zapnuli nebo vypnuli.
+2. V **Nastavení ▸ Zařízení a služby** smažte starý záznam. Nenechávejte oba, jinak budou stejnou bránu číst dvě integrace.
+3. Nainstalujte 2.0.0. Pokud zůstala složka `/config/custom_components/growatt_modbus` a nepoužívá ji jiná integrace, smažte ji.
+4. **Restartujte Home Assistant** a přidejte **Growatt MOD/MID Modbus TCP** znovu se stejným názvem zařízení.
+5. Zkontrolujte, že ID entit odpovídají těm v přehledech a automatizacích, a zopakujte své úpravy entit.
+6. V automatizacích a skriptech změňte akce `growatt_modbus.…` na `growatt_mid_mod.…`. V nastavení loggeru použijte `custom_components.growatt_mid_mod`.
+
+Vlastní mapa registrů funguje dál, jen znovu zadejte její cestu.
 
 ### Přechod ze starších verzí
 
@@ -205,7 +218,7 @@ Co je třeba vědět, než se na to spolehnete:
 
 Integrace je řízena YAML mapou. Chcete-li místo přiložené použít vlastní:
 
-1. Zkopírujte `custom_components/growatt_modbus/map.yaml` na místo, které přežije aktualizace, například `/config/growatt_modbus_map.yaml`, a upravte ji.
+1. Zkopírujte `custom_components/growatt_mid_mod/map.yaml` na místo, které přežije aktualizace, například `/config/growatt_mid_mod_map.yaml`, a upravte ji.
 2. Při přidávání integrace zadejte tuto cestu do pole **Cesta k YAML mapě**.
 
 Co je dobré vědět:
@@ -250,7 +263,7 @@ controls:
 
 Ovládací prvek na holding registru bez `read_unique_id` dostane automaticky skrytý senzor zpětného čtení (`rb_<unique_id>`), takže zobrazuje hodnotu uloženou v měniči.
 
-Služba `growatt_modbus.log_mapping` zapíše skutečně používanou mapu do logu na úrovni `info` (zapnete ji nastavením loggeru v části [Řešení potíží](#řešení-potíží)).
+Služba `growatt_mid_mod.log_mapping` zapíše skutečně používanou mapu do logu na úrovni `info` (zapnete ji nastavením loggeru v části [Řešení potíží](#řešení-potíží)).
 
 ---
 
@@ -258,15 +271,15 @@ Služba `growatt_modbus.log_mapping` zapíše skutečně používanou mapu do lo
 
 | Služba | Pole | Co dělá |
 |--------|------|---------|
-| `growatt_modbus.write_register` | `address`, `value` (0–65535) | Zapíše jeden holding registr (funkční kód 06). |
-| `growatt_modbus.write_registers` | `address`, `values` (seznam) | Zapíše po sobě jdoucí holding registry (funkční kód 16). |
-| `growatt_modbus.write_u32` | `address`, `value` (0–4294967295), `word_order` (výchozí `high_low`, nebo `low_high`) | Zapíše 32bitovou hodnotu do dvou registrů. |
-| `growatt_modbus.log_mapping` | — | Zapíše do logu cestu k aktivní mapě a výsledné senzory a ovládací prvky (úroveň `info`). |
+| `growatt_mid_mod.write_register` | `address`, `value` (0–65535) | Zapíše jeden holding registr (funkční kód 06). |
+| `growatt_mid_mod.write_registers` | `address`, `values` (seznam) | Zapíše po sobě jdoucí holding registry (funkční kód 16). |
+| `growatt_mid_mod.write_u32` | `address`, `value` (0–4294967295), `word_order` (výchozí `high_low`, nebo `low_high`) | Zapíše 32bitovou hodnotu do dvou registrů. |
+| `growatt_mid_mod.log_mapping` | — | Zapíše do logu cestu k aktivní mapě a výsledné senzory a ovládací prvky (úroveň `info`). |
 
 Adresy jsou čísla registrů z dokumentace protokolu; posun adres z možností se použije automaticky.
 
 ```yaml
-action: growatt_modbus.write_register
+action: growatt_mid_mod.write_register
 data:
   address: 3047
   value: 50
@@ -293,7 +306,7 @@ Ladicí logování:
 ```yaml
 logger:
   logs:
-    custom_components.growatt_modbus: debug
+    custom_components.growatt_mid_mod: debug
     pymodbus: debug
 ```
 

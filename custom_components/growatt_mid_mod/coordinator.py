@@ -119,7 +119,7 @@ class GrowattModbusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     they work for any address, read or not.
     """
     def __init__(self, hass: HomeAssistant, host: str, port: int, unit_id: int, registers, scan_interval_ms: int, transport="tcp", serial_params=None, address_offset: int = 0) -> None:
-        super().__init__(hass, _LOGGER, name="growatt_modbus coordinator", update_interval=timedelta(milliseconds=scan_interval_ms))
+        super().__init__(hass, _LOGGER, name="growatt_mid_mod coordinator", update_interval=timedelta(milliseconds=scan_interval_ms))
         self._host, self._port, self._unit_id = host, port, unit_id
         self._registers: List[RegisterDef] = registers; self._transport = (transport or "tcp").lower()
         self._serial_params = serial_params or {}; self._client = None; self._lock = asyncio.Lock()

@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Connect Growatt MOD/MID Modbus TCP",
-        "description": "Enter the connection details for Modbus TCP. To use your own register map, save it for example as /config/growatt_modbus_map.yaml and enter that path below.",
+        "description": "Enter the connection details for Modbus TCP. To use your own register map, save it for example as /config/growatt_mid_mod_map.yaml and enter that path below.",
         "data": {
           "device_name": "Device name",
           "host": "Host (IP address)",

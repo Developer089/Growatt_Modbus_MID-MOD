@@ -2,7 +2,7 @@
 from __future__ import annotations
 from typing import Final
 
-DOMAIN: Final = "growatt_modbus"
+DOMAIN: Final = "growatt_mid_mod"
 
 CONF_HOST: Final = "host"
 CONF_PORT: Final = "port"
