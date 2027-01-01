@@ -375,10 +375,31 @@ async def test_two_inverters(hass, inverter):
     assert inverter.writes == [(OLD, "192.0.2.10")]
     assert registry(hass) == before
     assert owners(hass) == {(OLD, first.entry_id), (NEW, new_second.entry_id)}
-    assert first.state is ConfigEntryState.LOADED
+    assert first.state is new_second.state is ConfigEntryState.LOADED
     new_first = await take_over(hass)
+    assert new_first.state is ConfigEntryState.LOADED
     assert registry(hass) == before
     assert owners(hass) == {(NEW, new_first.entry_id), (NEW, new_second.entry_id)}
+
+
+async def test_second_inverter_in_the_middle_of_a_read_cycle(hass, inverter):
+    """The 1.x entry that stays restarts without leaving a second connection behind."""
+    first = await start_old(hass)
+    second = await start_old(hass, title="Second", data={**DATA, "host": "192.0.2.11"})
+    inverter.gate = asyncio.Event()
+    cycle = hass.async_create_task(hass.data[OLD][first.entry_id]["coordinator"].async_refresh())
+    await inverter.waiting.wait()
+    result = await start_flow(hass)
+    confirm = hass.async_create_task(hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_TAKEN_OVER_FROM: second.entry_id}))
+    for _ in range(50):
+        await asyncio.sleep(0)
+    inverter.gate.set()
+    await cycle
+    await confirm
+    await hass.async_block_till_done()
+    assert first.state is ConfigEntryState.LOADED
+    assert [(c.domain, c.host) for c in inverter.clients if c.connected] == [(OLD, "192.0.2.10"), (NEW, "192.0.2.11")]
 
 
 async def test_old_entry_disabled_by_the_user(hass, inverter):

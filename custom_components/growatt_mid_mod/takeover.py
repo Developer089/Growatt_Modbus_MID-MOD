@@ -112,7 +112,7 @@ async def async_take_over(hass: HomeAssistant, entry: ConfigEntry) -> None:
     except Exception as err:
         _LOGGER.exception("Takeover of the %s entry failed, nothing was changed", LEGACY_DOMAIN)
         if was_running:
-            await hass.config_entries.async_setup(old_id)
+            await _async_start_legacy(hass, old_id)
         raise ConfigEntryError(
             f"Takeover of the 1.x entry failed and was undone, the old entry is intact: {err}"
         ) from err
@@ -204,10 +204,7 @@ async def _async_stop_legacy(hass: HomeAssistant, old: ConfigEntry) -> bool:
         await _async_silence_legacy(hass, old)
         return False
     was_running = old.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY)
-    # Unloading drops this reference, so keep it, also for the next attempt.
-    coordinator = ((hass.data.get(LEGACY_DOMAIN) or {}).get(old.entry_id) or {}).get("coordinator")
-    if coordinator is not None:
-        hass.data.setdefault(_STOPPING, {})[old.entry_id] = coordinator
+    _remember_coordinator(hass, old)
     try:
         unloaded = await hass.config_entries.async_unload(old.entry_id)
     except OperationNotAllowed as err:
@@ -220,16 +217,43 @@ async def _async_stop_legacy(hass: HomeAssistant, old: ConfigEntry) -> bool:
     return was_running
 
 
+async def _async_start_legacy(hass: HomeAssistant, entry_id: str) -> None:
+    """Set up a 1.x entry in a task of its own.
+
+    Home Assistant keeps the entry being set up in a context variable. Here that is the new
+    entry, and a nested setup in the same task would clear it.
+    """
+    await hass.async_create_task(hass.config_entries.async_setup(entry_id))
+
+
+@callback
+def _remember_coordinator(hass: HomeAssistant, old: ConfigEntry) -> None:
+    """Keep the 1.x coordinator: unloading drops the reference, a later attempt needs it too."""
+    coordinator = ((hass.data.get(LEGACY_DOMAIN) or {}).get(old.entry_id) or {}).get("coordinator")
+    if coordinator is not None:
+        hass.data.setdefault(_STOPPING, {})[old.entry_id] = coordinator
+
+
 async def _async_silence_legacy(hass: HomeAssistant, old: ConfigEntry) -> None:
     """Make sure the code of the unloaded 1.x entry cannot reach the inverter any more."""
     # The actions stay registered after unloading and would connect again when called. They
-    # act on the entry loaded last; a second 1.x inverter registers its own when reloaded.
+    # act on the entry loaded last; a second 1.x inverter registers its own when set up again.
     if hass.services.has_service(LEGACY_DOMAIN, "log_mapping"):
         for action in _LEGACY_ACTIONS:
             hass.services.async_remove(LEGACY_DOMAIN, action)
         for other in legacy_entries(hass):
             if other is not old and other.state is ConfigEntryState.LOADED:
-                await hass.config_entries.async_reload(other.entry_id)
+                _remember_coordinator(hass, other)
+                if await hass.config_entries.async_unload(other.entry_id):
+                    try:
+                        await _async_drain(hass, other)
+                    finally:
+                        await _async_start_legacy(hass, other.entry_id)
+    await _async_drain(hass, old)
+
+
+async def _async_drain(hass: HomeAssistant, old: ConfigEntry) -> None:
+    """Wait until the coordinator of the unloaded 1.x entry has finished, then disconnect it."""
     coordinator = hass.data.get(_STOPPING, {}).get(old.entry_id)
     if coordinator is None:
         return
