@@ -20,6 +20,14 @@
         "data": {
           "taken_over_from": "Entry to take over"
         }
+      },
+      "restore": {
+        "title": "Restore the deleted installation",
+        "description": "Home Assistant still remembers the entities of a deleted version 1.x installation. Restoring them gives them back their entity IDs, names and areas, so history and statistics continue.\n\nTurn this off if you are setting up a different inverter.",
+        "data": {
+          "restore": "Restore the old entities",
+          "restored_from": "Deleted installation (date, number of entities, examples)"
+        }
       }
     },
     "error": {

@@ -15,12 +15,20 @@ opens any connection:
 The marker stays in the new entry. Every later setup looks for leftovers and finishes an
 interrupted takeover, for example when the power failed after the config entries were saved
 but before the entity registry was. Without leftovers it does nothing.
+
+Safety net: when the old entry has been deleted already (the Marketplace of Home Assistant
+2026.11 asks for that when a domain changes), the config flow offers to restore its entities.
+Home Assistant remembers deleted entities for 30 days and gives them their entity_id and the
+user's changes back when they return; `_restore_deleted` files them under the new domain.
 """
 from __future__ import annotations
 import asyncio
 import inspect
 import logging
+from collections.abc import Collection
 from typing import Any
+
+import attr
 
 from homeassistant.config_entries import (
     SOURCE_IGNORE, ConfigEntry, ConfigEntryDisabler, ConfigEntryState, OperationNotAllowed,
@@ -34,7 +42,8 @@ from homeassistant.helpers import issue_registry as ir
 
 from .const import (
     CONF_ADDR_OFFSET, CONF_BAUDRATE, CONF_BYTESIZE, CONF_DEVICE_NAME, CONF_MAPPING_PATH,
-    CONF_PARITY, CONF_SCAN_INTERVAL, CONF_SCAN_INTERVAL_MS, CONF_STOPBITS, CONF_TAKEN_OVER_FROM,
+    CONF_PARITY, CONF_RESTORED_FROM, CONF_SCAN_INTERVAL, CONF_SCAN_INTERVAL_MS, CONF_STOPBITS,
+    CONF_TAKEN_OVER_FROM,
     CONF_TRANSPORT, CONF_UNIT_ID, DEFAULT_PORT, DEFAULT_UNIT_ID, DOMAIN, LEGACY_DOMAIN,
 )
 
@@ -83,6 +92,8 @@ async def async_take_over(hass: HomeAssistant, entry: ConfigEntry) -> None:
     old_id = entry.data.get(CONF_TAKEN_OVER_FROM)
     if not old_id:
         _refuse_second_poller(hass, entry)
+        if entry.data.get(CONF_RESTORED_FROM):
+            _restore_deleted(hass, entry, entry.data[CONF_RESTORED_FROM])
         return
     old = hass.config_entries.async_get_entry(old_id)
     if old is None and not _legacy_entities(hass, old_id) and _legacy_device(hass, old_id) is None:
@@ -115,13 +126,61 @@ async def async_take_over(hass: HomeAssistant, entry: ConfigEntry) -> None:
         # "Integration growatt_modbus not found", raised by Home Assistant when the old folder
         # is gone. There is no entry left it could apply to.
         ir.async_delete_issue(hass, "homeassistant", f"integration_not_found.{LEGACY_DOMAIN}")
+    _create_actions_issue(hass, entry)
+    _LOGGER.info("Took over %s entities from the %s entry %s", moved, LEGACY_DOMAIN, old_id)
+
+
+def _create_actions_issue(hass: HomeAssistant, entry: ConfigEntry) -> None:
     ir.async_create_issue(
         hass, DOMAIN, actions_issue_id(entry.entry_id),
         is_fixable=True, is_persistent=True, severity=ir.IssueSeverity.WARNING,
         translation_key="renamed_actions",
         translation_placeholders={"old": LEGACY_DOMAIN, "new": DOMAIN},
     )
-    _LOGGER.info("Took over %s entities from the %s entry %s", moved, LEGACY_DOMAIN, old_id)
+
+
+def deleted_installations(
+    hass: HomeAssistant, map_ids: Collection[str]
+) -> dict[str, list[er.DeletedRegistryEntry]]:
+    """Entities of deleted 1.x entries: old entry id -> entities, last deleted entry first.
+
+    The unique id is "<entry id>_<id from the map>". Other integrations with the domain
+    growatt_modbus use the same form, so at least half of the ids have to be in our map.
+    Empty on Home Assistant versions that do not remember the user's changes.
+    """
+    if "name" not in attr.fields_dict(er.DeletedRegistryEntry):
+        return {}
+    found: dict[str, list[er.DeletedRegistryEntry]] = {}
+    for e in er.async_get(hass).deleted_entities.values():
+        if e.platform == LEGACY_DOMAIN and "_" in e.unique_id:
+            found.setdefault(e.unique_id.split("_", 1)[0], []).append(e)
+    ours = {
+        old_id: entities for old_id, entities in found.items()
+        if 2 * sum(e.unique_id.split("_", 1)[1] in map_ids for e in entities) >= len(entities)
+        and hass.config_entries.async_get_entry(old_id) is None
+    }
+    return dict(sorted(ours.items(), key=lambda kv: max(e.modified_at for e in kv[1]), reverse=True))
+
+
+@callback
+def _restore_deleted(hass: HomeAssistant, entry: ConfigEntry, old_id: str) -> None:
+    """File the deleted entities of `old_id` under `entry`, before the platforms add theirs."""
+    ent_reg = er.async_get(hass)
+    prefix = f"{old_id}_"
+    moved = 0
+    for key, e in list(ent_reg.deleted_entities.items()):
+        if e.platform != LEGACY_DOMAIN or not e.unique_id.startswith(prefix):
+            continue
+        unique_id = f"{entry.entry_id}_{e.unique_id[len(prefix):]}"
+        ent_reg.deleted_entities[e.domain, DOMAIN, unique_id] = attr.evolve(
+            e, platform=DOMAIN, unique_id=unique_id, config_entry_id=entry.entry_id, orphaned_timestamp=None,
+        )
+        del ent_reg.deleted_entities[key]
+        moved += 1
+    if moved:
+        ent_reg.async_schedule_save()
+        _create_actions_issue(hass, entry)
+        _LOGGER.info("Restoring %s entities of the deleted %s entry %s", moved, LEGACY_DOMAIN, old_id)
 
 
 def _refuse_second_poller(hass: HomeAssistant, entry: ConfigEntry) -> None:

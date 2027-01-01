@@ -8,6 +8,49 @@ on:
   workflow_dispatch:
 
 jobs:
+  tests:
+    name: Tests (Home Assistant ${{ matrix.ha }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ha: "2024.11.0"
+            python: "3.12"
+            packages: pytest-homeassistant-custom-component==0.13.181 josepy<2
+          - ha: "2025.12.4"
+            python: "3.13"
+            packages: pytest-homeassistant-custom-component==0.13.301
+          - ha: "2026.7.1"
+            python: "3.14"
+            packages: pytest-homeassistant-custom-component==0.13.345 habluetooth==6.26.2
+          - ha: "2026.12.4"
+            python: "3.14"
+            packages: pytest-homeassistant==2026.12.4
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the upgrade tests run the published 1.2.0 code from its tag
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          pip install uv
+          read -ra packages <<< "$PACKAGES"
+          uv pip install --system "${packages[@]}" "pymodbus>=3.0.0"
+          mkdir -p tests/v1
+          git archive v1.2.0 custom_components/growatt_modbus | tar -x -C tests/v1
+
+      - name: Run tests
+        run: python -m pytest -q -n auto
+
   hassfest:
     name: Hassfest
     runs-on: ubuntu-latest

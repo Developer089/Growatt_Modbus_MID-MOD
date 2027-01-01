@@ -7,6 +7,8 @@ DOMAIN: Final = "growatt_mid_mod"
 LEGACY_DOMAIN: Final = "growatt_modbus"
 # In the entry data: id of the 1.x config entry this entry has taken over.
 CONF_TAKEN_OVER_FROM: Final = "taken_over_from"
+# In the entry data: id of a deleted 1.x config entry whose entities are restored.
+CONF_RESTORED_FROM: Final = "restored_from"
 
 CONF_HOST: Final = "host"
 CONF_PORT: Final = "port"

@@ -4,6 +4,8 @@
 
 Local Home Assistant integration for **Growatt MOD / MID TL3-XH three-phase hybrid inverters**. It polls the inverter over **Modbus TCP** — no cloud, no Growatt account.
 
+> **Upgrading from 1.x? Do not uninstall it and do not delete its entry first**, even if the Marketplace tells you to: that deletes your entities. Make a backup and follow [Upgrading from 1.x to 2.0](https://github.com/Developer089/Growatt_Modbus_MID-MOD#upgrading-from-1x-to-20).
+
 ### What you get
 
 - **100% local** — nothing leaves your network.

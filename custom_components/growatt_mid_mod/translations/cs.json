@@ -20,6 +20,14 @@
         "data": {
           "taken_over_from": "Záznam k převzetí"
         }
+      },
+      "restore": {
+        "title": "Obnovit smazanou instalaci",
+        "description": "Home Assistant si ještě pamatuje entity smazané instalace verze 1.x. Obnovením dostanou zpět svá ID, názvy a oblasti, takže historie a statistiky budou pokračovat.\n\nVypněte to, pokud nastavujete jiný měnič.",
+        "data": {
+          "restore": "Obnovit staré entity",
+          "restored_from": "Smazaná instalace (datum, počet entit, příklady)"
+        }
       }
     },
     "error": {

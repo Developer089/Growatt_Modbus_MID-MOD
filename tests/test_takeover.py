@@ -23,7 +23,7 @@ from homeassistant.util import dt as dt_util
 from conftest import NEW, OLD, ROOT
 from ha_compat import MockConfigEntry, recorder_common
 
-from custom_components.growatt_mid_mod.const import CONF_TAKEN_OVER_FROM
+from custom_components.growatt_mid_mod.const import CONF_RESTORED_FROM, CONF_TAKEN_OVER_FROM
 from custom_components.growatt_mid_mod.takeover import async_take_over
 
 DATA = {"device_name": "FVE Growatt", "host": "192.0.2.10", "port": 502, "unit_id": 1,
@@ -482,3 +482,79 @@ async def test_actions(hass, inverter):
     assert flow["step_id"] == "confirm"
     await manager.async_configure(flow["flow_id"], {})
     assert ir.async_get(hass).async_get_issue(NEW, issue_id) is None
+
+
+# --- Safety net: the old entry was deleted before the new version was added ---
+
+remembers_changes = pytest.mark.skipif(
+    "name" not in {a.name for a in er.DeletedRegistryEntry.__attrs_attrs__},
+    reason="this Home Assistant does not remember the changes of deleted entities",
+)
+
+
+def user_settings(hass) -> dict[str, dict]:
+    fields = ("name", "area_id", "icon", "disabled_by", "hidden_by", "options", "labels")
+    return {eid: {f: e[f] for f in fields} for eid, e in registry(hass).items()}
+
+
+async def add_by_hand(hass):
+    result = await start_flow(hass)
+    assert result["step_id"] == "user"
+    return await hass.config_entries.flow.async_configure(result["flow_id"], DATA)
+
+
+@remembers_changes
+async def test_deleted_installation_is_restored(hass, inverter):
+    """Uninstalled first, as the Marketplace asks: ids and names come back, nothing is doubled."""
+    old = await start_old(hass)
+    customize(hass, old)
+    before = user_settings(hass)
+    await hass.config_entries.async_remove(old.entry_id)
+    await hass.async_block_till_done()
+    assert not registry(hass)
+
+    result = await add_by_hand(hass)
+    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "restore")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"restore": True, CONF_RESTORED_FROM: old.entry_id})
+    await hass.async_block_till_done()
+    new = result["result"]
+
+    assert new.state is ConfigEntryState.LOADED
+    assert user_settings(hass) == before
+    assert owners(hass) == {(NEW, new.entry_id)}
+    assert hass.states.get(RENAMED).state != "unavailable"
+    assert not er.async_get(hass).deleted_entities
+    assert ir.async_get(hass).async_get_issue(NEW, f"renamed_actions_{new.entry_id}")
+
+    assert await hass.config_entries.async_reload(new.entry_id)
+    await hass.async_block_till_done()
+    assert user_settings(hass) == before
+
+
+@remembers_changes
+async def test_deleted_installation_can_be_declined(hass, inverter):
+    old = await start_old(hass)
+    customize(hass, old)
+    await hass.config_entries.async_remove(old.entry_id)
+    await hass.async_block_till_done()
+    result = await add_by_hand(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"restore": False, CONF_RESTORED_FROM: old.entry_id})
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY and CONF_RESTORED_FROM not in result["data"]
+    assert RENAMED not in registry(hass)
+    assert owners(hass) == {(NEW, result["result"].entry_id)}
+
+
+async def test_deleted_entities_of_another_integration_are_not_offered(hass, inverter):
+    other = MockConfigEntry(domain=OLD, data={"host": "192.0.2.20", "slave_id": 1})
+    other.add_to_hass(hass)
+    ent_reg = er.async_get(hass)
+    for uid in ("grid_power", "pv_total", "battery_soc"):
+        ent_reg.async_get_or_create("sensor", OLD, f"{other.entry_id}_{uid}", config_entry=other)
+    await hass.config_entries.async_remove(other.entry_id)
+    result = await add_by_hand(hass)
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert len(ent_reg.deleted_entities) == 3
