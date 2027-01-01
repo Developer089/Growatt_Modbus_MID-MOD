@@ -3,6 +3,10 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "growatt_mid_mod"
+# Domain of versions 1.x; see takeover.py.
+LEGACY_DOMAIN: Final = "growatt_modbus"
+# In the entry data: id of the 1.x config entry this entry has taken over.
+CONF_TAKEN_OVER_FROM: Final = "taken_over_from"
 
 CONF_HOST: Final = "host"
 CONF_PORT: Final = "port"

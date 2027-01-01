@@ -6,6 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform, CONF_HOST, CONF_PORT
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from .const import (
     DOMAIN, CONF_UNIT_ID, CONF_SCAN_INTERVAL, DEFAULT_SCAN_SECONDS,
     DEFAULT_PORT, DEFAULT_UNIT_ID, CONF_MAPPING_PATH,
@@ -17,6 +18,7 @@ from .const import (
 from .coordinator import GrowattModbusCoordinator, RegisterDef
 from .mapping import load_register_mapping
 from .planner import registers_to_read
+from .takeover import actions_issue_id, async_take_over
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.SWITCH, Platform.SELECT, Platform.NUMBER]
 
@@ -89,6 +91,8 @@ def _update_read_plan(hass: HomeAssistant, entry: ConfigEntry, coordinator: Grow
                   info["requests_if_all_enabled"], ", ".join(info["blocks"]))
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    # Before anything connects to the inverter: the 1.x entry must have stopped by then.
+    await async_take_over(hass, entry)
     host = entry.data[CONF_HOST]
     port = entry.data.get(CONF_PORT, DEFAULT_PORT)
     unit_id = entry.data.get(CONF_UNIT_ID, DEFAULT_UNIT_ID)
@@ -173,6 +177,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    ir.async_delete_issue(hass, DOMAIN, actions_issue_id(entry.entry_id))
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator: GrowattModbusCoordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]

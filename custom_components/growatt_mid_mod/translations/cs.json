@@ -13,12 +13,24 @@
           "unit_id": "Unit ID (adresa Modbus zařízení)",
           "mapping_path": "Cesta k YAML mapě (volitelné)"
         }
+      },
+      "takeover": {
+        "title": "Převzít stávající instalaci",
+        "description": "Byl nalezen měnič nastavený ve verzi 1.x: **{entries}**.\n\nPotvrzením ho převezmete. Nastavení, ID entit, názvy, oblasti, historie i dlouhodobé statistiky zůstanou stejné a starý záznam se odstraní, až bude vše přesunuto. Nejdřív si udělejte zálohu.\n\nKdyž toto okno zavřete, nic se nezmění. Další měnič lze přidat po převzetí.",
+        "data": {
+          "taken_over_from": "Záznam k převzetí"
+        }
       }
     },
     "error": {
       "cannot_connect": "Nelze se připojit k měniči. Zkontrolujte adresu a port.",
       "no_response": "Připojeno, ale toto Unit ID neodpovídá. Zkontrolujte Unit ID.",
       "invalid_input": "Neplatné vstupní hodnoty."
+    },
+    "abort": {
+      "takeover_unfinished": "Převzetí začalo, ale není dokončené. Otevřete integraci Growatt MOD/MID Modbus TCP, přečtěte si zobrazenou chybu a záznam znovu načtěte. Starý záznam má stále své entity, nemažte ho.",
+      "takeover_gone": "Záznam z verze 1.x už neexistuje.",
+      "takeover_duplicate": "Tento měnič už je přidaný jako nový záznam. Smažte ten nový záznam (ne starý) a přidejte integraci znovu, aby převzala starý záznam i s historií."
     }
   },
   "options": {
@@ -38,6 +50,19 @@
     },
     "error": {
       "invalid_input": "Neplatné vstupní hodnoty."
+    }
+  },
+  "issues": {
+    "renamed_actions": {
+      "title": "Growatt: akce mají nový název",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Growatt: akce mají nový název",
+            "description": "Stará instalace byla převzata. Entity mají stejná ID, ale akce teď začínají `{new}.` místo `{old}.`.\n\nPokud vaše automatizace, skripty nebo dashboardy volají `{old}.write_register`, `{old}.write_registers`, `{old}.write_u32` nebo `{old}.log_mapping`, změňte je na `{new}.…`. Do té doby tato volání selžou.\n\nPokud ještě existuje složka `custom_components/{old}`, můžete ji smazat.\n\nAž to zkontrolujete, potvrďte."
+          }
+        }
+      }
     }
   }
 }
