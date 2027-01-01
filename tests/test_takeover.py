@@ -21,7 +21,7 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from conftest import NEW, OLD, ROOT
-from ha_compat import MockConfigEntry, recorder_common
+from ha_compat import MockConfigEntry, async_fire_time_changed, recorder_common
 
 from custom_components.growatt_mid_mod.const import CONF_RESTORED_FROM, CONF_TAKEN_OVER_FROM
 from custom_components.growatt_mid_mod.takeover import async_take_over
@@ -414,6 +414,21 @@ async def test_old_entry_disabled_by_the_user(hass, inverter):
     assert registry(hass) == before
     assert devices_of(hass, new)[0].disabled_by is None
     assert hass.states.get(RENAMED).state != "unavailable"
+
+
+async def test_old_entry_disabled_in_the_middle_of_a_read_cycle(hass, inverter):
+    """Home Assistant cancels the scheduled cycle when the user disables the entry."""
+    old = await start_old(hass)
+    inverter.gate = asyncio.Event()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=30))
+    await inverter.waiting.wait()                         # the scheduled cycle hangs in a request
+    await hass.config_entries.async_set_disabled_by(old.entry_id, ConfigEntryDisabler.USER)
+    old_reads = inverter.reads.count(OLD)
+    inverter.gate.set()
+    new = await take_over(hass)
+    assert new.state is ConfigEntryState.LOADED
+    assert inverter.reads.count(OLD) == old_reads
+    assert not inverter.overlaps and not inverter.connected(OLD)
 
 
 async def test_inverter_offline_during_takeover(hass, inverter):

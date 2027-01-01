@@ -10,5 +10,7 @@ PLUGIN = next(
     name for name in ("pytest_homeassistant", "pytest_homeassistant_custom_component")
     if importlib.util.find_spec(name)
 )
-MockConfigEntry = importlib.import_module(f"{PLUGIN}.common").MockConfigEntry
+common = importlib.import_module(f"{PLUGIN}.common")
+MockConfigEntry = common.MockConfigEntry
+async_fire_time_changed = common.async_fire_time_changed
 recorder_common = importlib.import_module(f"{PLUGIN}.components.recorder.common")
