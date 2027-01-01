@@ -27,6 +27,7 @@ class Inverter:
     def __init__(self) -> None:
         self.registers: dict[tuple[str, int], int] = defaultdict(int)
         self.reads: list[str] = []
+        self.writes: list[tuple[str, str]] = []           # (domain, host)
         self.clients: list[FakeClient] = []
         self.overlaps: list[str] = []
         self.online = True
@@ -46,8 +47,8 @@ class Inverter:
 
 
 class FakeClient:
-    def __init__(self, inverter: Inverter, domain: str) -> None:
-        self.inverter, self.domain, self.connected = inverter, domain, False
+    def __init__(self, inverter: Inverter, domain: str, host: str) -> None:
+        self.inverter, self.domain, self.host, self.connected = inverter, domain, host, False
         inverter.clients.append(self)
 
     async def connect(self) -> bool:
@@ -72,6 +73,11 @@ class FakeClient:
             isError=lambda: False,
         )
 
+    async def write_register(self, address, value, slave=1):
+        self.inverter.touch(self.domain)
+        self.inverter.writes.append((self.domain, self.host))
+        return SimpleNamespace(isError=lambda: False)
+
     async def read_input_registers(self, address, count, slave=1):
         return await self._read("input", address, count)
 
@@ -87,6 +93,6 @@ def inverter(monkeypatch):
     for domain in (OLD, NEW):
         module = importlib.import_module(f"custom_components.{domain}.coordinator")
         monkeypatch.setattr(
-            module, "AsyncModbusTcpClient", lambda host, _domain=domain, **kwargs: FakeClient(inv, _domain)
+            module, "AsyncModbusTcpClient", lambda host, _domain=domain, **kwargs: FakeClient(inv, _domain, host)
         )
     return inv

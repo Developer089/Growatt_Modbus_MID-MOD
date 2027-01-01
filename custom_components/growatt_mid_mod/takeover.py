@@ -58,8 +58,13 @@ _LEGACY_DATA_KEYS = {
     CONF_PARITY, CONF_STOPBITS,
 }
 
-# How long to wait for a read cycle of the old version that is still running.
+# Actions version 1.x registers and never unregisters.
+_LEGACY_ACTIONS = ("write_register", "write_registers", "write_u32", "log_mapping")
+
+# How long to wait for a request of the old version that is still running, per attempt.
 _STOP_TIMEOUT_S = 120
+# hass.data key: coordinators of stopped 1.x entries that may still be talking to the inverter.
+_STOPPING = f"{DOMAIN}_stopping"
 
 
 def legacy_entries(hass: HomeAssistant) -> list[ConfigEntry]:
@@ -196,10 +201,13 @@ def _refuse_second_poller(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def _async_stop_legacy(hass: HomeAssistant, old: ConfigEntry) -> bool:
     """Unload the 1.x entry and wait for its last request. True if it was running."""
     if old.state is ConfigEntryState.NOT_LOADED:
+        await _async_silence_legacy(hass, old)
         return False
     was_running = old.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_RETRY)
-    # Unloading drops this reference, so take it first.
+    # Unloading drops this reference, so keep it, also for the next attempt.
     coordinator = ((hass.data.get(LEGACY_DOMAIN) or {}).get(old.entry_id) or {}).get("coordinator")
+    if coordinator is not None:
+        hass.data.setdefault(_STOPPING, {})[old.entry_id] = coordinator
     try:
         unloaded = await hass.config_entries.async_unload(old.entry_id)
     except OperationNotAllowed as err:
@@ -208,18 +216,34 @@ async def _async_stop_legacy(hass: HomeAssistant, old: ConfigEntry) -> bool:
         unloaded = False
     if not unloaded:
         raise ConfigEntryError("The 1.x entry could not be stopped. Restart Home Assistant to try again.")
-    if coordinator is not None:
-        # Version 1.x closes the connection while a read cycle may still be running, and that
-        # cycle opens it again. Wait for the cycle to end, then close for good.
-        await coordinator.async_shutdown()
-        try:
-            async with asyncio.timeout(_STOP_TIMEOUT_S):
-                async with coordinator._lock:
-                    pass
-        except TimeoutError:
-            _LOGGER.warning("The 1.x read cycle did not finish within %s s", _STOP_TIMEOUT_S)
-        await coordinator.async_close()
+    await _async_silence_legacy(hass, old)
     return was_running
+
+
+async def _async_silence_legacy(hass: HomeAssistant, old: ConfigEntry) -> None:
+    """Make sure the code of the unloaded 1.x entry cannot reach the inverter any more."""
+    # The actions stay registered after unloading and would connect again when called. They
+    # act on the entry loaded last; a second 1.x inverter registers its own when reloaded.
+    if hass.services.has_service(LEGACY_DOMAIN, "log_mapping"):
+        for action in _LEGACY_ACTIONS:
+            hass.services.async_remove(LEGACY_DOMAIN, action)
+        for other in legacy_entries(hass):
+            if other is not old and other.state is ConfigEntryState.LOADED:
+                await hass.config_entries.async_reload(other.entry_id)
+    coordinator = hass.data.get(_STOPPING, {}).get(old.entry_id)
+    if coordinator is None:
+        return
+    # Version 1.x closes the connection while a read cycle or a write may still be running,
+    # and that one opens it again. Wait for the end, then close for good.
+    await coordinator.async_shutdown()
+    try:
+        async with asyncio.timeout(_STOP_TIMEOUT_S):
+            async with coordinator._write_lock, coordinator._lock:
+                pass
+    except TimeoutError as err:
+        raise ConfigEntryNotReady("The 1.x entry is still talking to the inverter") from err
+    await coordinator.async_close()
+    hass.data[_STOPPING].pop(old.entry_id)
 
 
 def _legacy_entities(hass: HomeAssistant, old_id: str) -> list[er.RegistryEntry]:

@@ -370,6 +370,9 @@ async def test_two_inverters(hass, inverter):
     second = await start_old(hass, title="Second", data={**DATA, "host": "192.0.2.11", "device_name": "Second"})
     before = registry(hass)
     new_second = await take_over(hass, {CONF_TAKEN_OVER_FROM: second.entry_id})
+    # The old actions belonged to the entry loaded last, which is gone now.
+    await hass.services.async_call(OLD, "write_register", {"address": 3047, "value": 50}, blocking=True)
+    assert inverter.writes == [(OLD, "192.0.2.10")]
     assert registry(hass) == before
     assert owners(hass) == {(OLD, first.entry_id), (NEW, new_second.entry_id)}
     assert first.state is ConfigEntryState.LOADED
@@ -427,6 +430,31 @@ async def test_running_read_cycle_ends_first(hass, inverter):
     assert not inverter.connected(OLD)
 
 
+async def test_read_cycle_that_does_not_end(hass, inverter):
+    """The new version stays away for as long as the old one may still be connected."""
+    old = await start_old(hass)
+    before = registry(hass)
+    inverter.gate = asyncio.Event()
+    cycle = hass.async_create_task(hass.data[OLD][old.entry_id]["coordinator"].async_refresh())
+    await inverter.waiting.wait()
+    with patch("custom_components.growatt_mid_mod.takeover._STOP_TIMEOUT_S", 0.01):
+        result = await start_flow(hass)
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        new = result["result"]
+        for _ in range(2):                                # the retry waits as well
+            assert new.state is ConfigEntryState.SETUP_RETRY
+            assert registry(hass) == before and owners(hass) == {(OLD, old.entry_id)}
+            assert NEW not in inverter.reads
+            await hass.config_entries.async_reload(new.entry_id)
+    inverter.gate.set()
+    await cycle
+    await hass.config_entries.async_reload(new.entry_id)
+    await hass.async_block_till_done()
+    assert new.state is ConfigEntryState.LOADED
+    assert registry(hass) == before and owners(hass) == {(NEW, new.entry_id)}
+    assert not inverter.overlaps and not inverter.connected(OLD)
+
+
 async def test_start_of_both_versions(hass, inverter):
     """Restart after an interrupted takeover with the old folder still there."""
     old = await start_old(hass)
@@ -471,6 +499,7 @@ async def test_actions(hass, inverter):
     await start_old(hass)
     new = await take_over(hass)
     names = {"write_register", "write_registers", "write_u32", "log_mapping"}
+    assert OLD not in hass.services.async_services()      # they would connect through the old code
     assert names <= set(hass.services.async_services()[NEW])
     issue_id = f"renamed_actions_{new.entry_id}"
     issue = ir.async_get(hass).async_get_issue(NEW, issue_id)
