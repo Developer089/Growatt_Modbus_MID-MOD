@@ -21,3 +21,4 @@ desktop.ini
 
 # Third-party protocol documentation (copyrighted, not redistributable here)
 AppNote_Growatt_WIT-Modbus-RTU-Protocol-II-*.pdf
+tests/v1/

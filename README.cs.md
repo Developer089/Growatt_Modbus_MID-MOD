@@ -11,6 +11,9 @@ Lokální integrace Home Assistantu pro **třífázové hybridní měniče Growa
 
 > Toto je **vlastní repozitář**. Není ve výchozím katalogu, takže ho přidáte odkazem — viz [Instalace](#instalace).
 
+> [!WARNING]
+> **Přecházíte z verze 1.x? Neodinstalovávejte ji a nemažte nejdřív její záznam**, ani když to Marketplace doporučí: smazalo by to vaše entity. Udělejte si zálohu, postupujte podle [Přechod z verze 1.x na 2.0](#přechod-z-verze-1x-na-20) a po restartu potvrďte **Převzít**. Bez tohoto kroku nová verze nic nezaznamenává.
+
 ## Chytřejší řízení se SolarML (pilotní program)
 
 SolarML je doplněk pro Home Assistant, který podle předpovědi výroby FVE, spotřeby domácnosti a cen elektřiny plánuje a řídí baterii, měnič, wallbox a ohřev. U měničů Growatt MOD / MID TL3-XH zatím komunikuje s měničem přes vlastní spojení Modbus TCP, ne přes entity této integrace: nabíjení ze sítě, držení baterie a prodej do sítě plánuje přes časová okna Battery First a Grid First. Čtení je ověřené na měniči MOD TL3-XH s baterií APX; řízení se zatím ověřuje. Integrace zůstává plně použitelná i bez SolarML.
@@ -104,16 +107,27 @@ Otevřete integraci a zvolte **Nastavit**. Po uložení se integrace znovu načt
 
 ### Přechod z verze 1.x na 2.0
 
-Verze 2.0.0 mění doménu integrace z `growatt_modbus` na `growatt_mid_mod`, protože původní název už používají jiné integrace pro Growatt. Home Assistant ji bere jako novou integraci, střídač je proto potřeba přidat znovu:
+> **Nejdřív nemažte starý záznam ani neodinstalovávejte verzi 1.x.** Patří k nim vaše ID entit, názvy a oblasti. Po aktualizaci musíte sami potvrdit jeden krok: **Přidat integraci ▸ Převzít**.
 
-1. Poznamenejte si nastavení: název zařízení, adresu, port, Unit ID, interval čtení, cestu k mapě a volby. Také entity, které jste přejmenovali, zapnuli nebo vypnuli.
-2. V **Nastavení ▸ Zařízení a služby** smažte starý záznam. Nenechávejte oba, jinak budou stejnou bránu číst dvě integrace.
-3. Nainstalujte 2.0.0. Pokud zůstala složka `/config/custom_components/growatt_modbus` a nepoužívá ji jiná integrace, smažte ji.
-4. **Restartujte Home Assistant** a přidejte **Growatt MOD/MID Modbus TCP** znovu se stejným názvem zařízení.
-5. Zkontrolujte, že ID entit odpovídají těm v přehledech a automatizacích, a zopakujte své úpravy entit.
-6. V automatizacích a skriptech změňte akce `growatt_modbus.…` na `growatt_mid_mod.…`. V nastavení loggeru použijte `custom_components.growatt_mid_mod`.
+Verze 2.0.0 mění doménu integrace z `growatt_modbus` na `growatt_mid_mod`, protože původní název už používají jiné integrace pro Growatt. Nová verze starou instalaci převezme: ID entit, názvy, oblasti, vypnuté entity, nastavení, historie, dlouhodobé statistiky i panel Energie zůstanou, jak jsou.
 
-Vlastní mapa registrů funguje dál, jen znovu zadejte její cestu.
+1. **Udělejte si zálohu**: **Nastavení ▸ Systém ▸ Zálohy**, včetně databáze, pokud máte na výběr.
+2. Dostaňte verzi 2.0.0 do `/config/custom_components/growatt_mid_mod/`. Složku `growatt_modbus` nechte na místě.
+   - **HACS** (Home Assistant starší než 2026.11): aktualizujte jako obvykle.
+   - **Ruční kopírování**: viz [Ruční instalace](#ruční-instalace).
+   - **Marketplace** (Home Assistant 2026.11 a novější): Marketplace tuto aktualizaci kvůli změně domény odmítne a doporučí odinstalaci a novou instalaci. **Zatím to nedělejte**, smazalo by to vaše entity. Zkopírujte verzi 2.0.0 ručně podle [Ruční instalace](#ruční-instalace) a pokračujte zde.
+3. **Restartujte Home Assistant.**
+4. Přejděte do **Nastavení ▸ Zařízení a služby ▸ Přidat integraci**, zvolte **Growatt MOD/MID Modbus TCP** a potvrďte **Převzít stávající instalaci**. Nic nevyplňujete. Máte-li více měničů, opakujte tento krok pro každý.
+5. V automatizacích, skriptech a přehledech změňte akce `growatt_modbus.…` na `growatt_mid_mod.…`. Připomene to upozornění v **Nastavení ▸ Systém ▸ Opravy**. Staré názvy převzetím přestanou fungovat. V nastavení loggeru použijte `custom_components.growatt_mid_mod`.
+6. Smažte složku `/config/custom_components/growatt_modbus`. Pokud používáte Marketplace, místo toho v něm odinstalujte starou verzi, kterou už nic nepoužívá, a repozitář nainstalujte znovu, aby vám chodily další aktualizace. Nový záznam zůstane.
+
+**Mezi restartem a převzetím:** dokud existuje složka `growatt_modbus`, verze 1.x zaznamenává dál, než převzetí potvrdíte. Pokud složka chybí, **do převzetí se nic nezaznamenává**. Home Assistant pak také hlásí, že integrace `growatt_modbus` nebyla nalezena, a nabízí odstranění jejího záznamu: **neodstraňujte ho** a proveďte krok 4. Energie, kterou měnič mezitím napočítal, se neztratí, přičte se s dalším čtením.
+
+**Když se něco nepovede:** zavření dialogu nic nezmění. Pokud převzetí selže, vše se vrátí zpět, starý záznam funguje dál a nový ukáže důvod; zkusíte to znovu jeho opětovným načtením. Nový záznam můžete také smazat a začít znovu.
+
+**Návrat na 1.x** po převzetí: obnovte zálohu z kroku 1. Nová instalace 1.x bez zálohy vytvoří nové entity. Data zaznamenaná po záloze se ztratí, pokud je v ní i databáze.
+
+**Pokud jste starý záznam už smazali nebo verzi 1.x odinstalovali:** historie a statistiky stále existují, jsou uložené pod ID entit. Do 30 dnů přidejte integraci znovu a zadejte údaje pro připojení a stejný název zařízení. Na Home Assistantu 2025.7 a novějším pak nastavení nabídne **obnovení smazané instalace**: entity dostanou zpět svá ID, názvy a oblasti. Název a oblast samotného zařízení, možnosti integrace a automatizace, které používají *zařízení*, je potřeba nastavit znovu. Na starších verzích nebo po 30 dnech přejmenujte entity na původní ID ručně.
 
 ### Přechod ze starších verzí
 

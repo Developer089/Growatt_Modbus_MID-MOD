@@ -13,8 +13,11 @@ from .const import (
     CONF_PARITY, DEFAULT_PARITY, CONF_STOPBITS, DEFAULT_STOPBITS,
     CONF_ADDR_OFFSET, DEFAULT_ADDR_OFFSET, MIN_SCAN_SECONDS, MAX_SCAN_SECONDS,
     CONF_SCAN_INTERVAL_MS, DEFAULT_SCAN_MS, MIN_SCAN_MS, MAX_SCAN_MS,
-    CONF_DEVICE_NAME, DEFAULT_DEVICE_NAME,
+    CONF_DEVICE_NAME, DEFAULT_DEVICE_NAME, CONF_TAKEN_OVER_FROM,
+    CONF_RESTORED_FROM,
 )
+from .mapping import load_register_mapping
+from .takeover import deleted_installations, endpoint, legacy_entries
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,7 +71,15 @@ async def _probe(host: str, port: int, unit_id: int) -> str | None:
 
 class GrowattModbusConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    def __init__(self) -> None:
+        self._user_input: dict[str, Any] = {}
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None):
+        # A new entry next to one from version 1.x would poll the inverter twice and start new
+        # history under new entity ids, so an existing 1.x entry is taken over first.
+        if legacy_entries(self.hass):
+            return await self.async_step_takeover()
         errors = {}
         if user_input is not None:
             host = user_input[CONF_HOST]
@@ -79,9 +90,67 @@ class GrowattModbusConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
 
             if not errors:
-                device_name = user_input.get(CONF_DEVICE_NAME, DEFAULT_DEVICE_NAME)
-                return self.async_create_entry(title=f"{device_name} @ {host}", data=user_input)
+                self._user_input = user_input
+                return await self.async_step_restore()
         return self.async_show_form(step_id="user", data_schema=DATA_SCHEMA, errors=errors)
+
+    async def async_step_restore(self, user_input: dict[str, Any] | None = None):
+        """Offer the entities of a 1.x entry that was deleted; skipped when there is none."""
+        data = self._user_input
+        if user_input is None:
+            from . import _auto_inject_readbacks
+            mapping = await self.hass.async_add_executor_job(load_register_mapping, data.get(CONF_MAPPING_PATH))
+            sensors, controls = _auto_inject_readbacks(list(mapping["sensors"]), list(mapping["controls"]))
+            found = deleted_installations(self.hass, {c["unique_id"] for c in (*sensors, *controls)})
+            if found:
+                choices = {
+                    old_id: f"{max(e.modified_at for e in entities):%Y-%m-%d} – {len(entities)} – "
+                            f"{', '.join(sorted(e.entity_id for e in entities if e.domain == 'sensor')[:2])}, …"
+                    for old_id, entities in found.items()
+                }
+                return self.async_show_form(
+                    step_id="restore",
+                    data_schema=vol.Schema({
+                        vol.Required("restore", default=True): bool,
+                        vol.Required(CONF_RESTORED_FROM, default=next(iter(choices))): vol.In(choices),
+                    }),
+                )
+        elif user_input["restore"]:
+            data = {**data, CONF_RESTORED_FROM: user_input[CONF_RESTORED_FROM]}
+        device_name = data.get(CONF_DEVICE_NAME, DEFAULT_DEVICE_NAME)
+        return self.async_create_entry(title=f"{device_name} @ {data[CONF_HOST]}", data=data)
+
+    async def async_step_takeover(self, user_input: dict[str, Any] | None = None):
+        """Confirm the takeover of an entry from version 1.x (domain growatt_modbus).
+
+        Nothing changes until the form is confirmed; the work is done in takeover.py when the
+        new entry is set up.
+        """
+        started = {e.data.get(CONF_TAKEN_OVER_FROM) for e in self._async_current_entries()}
+        pending = {e.entry_id: e for e in legacy_entries(self.hass) if e.entry_id not in started}
+        if not pending:
+            return self.async_abort(reason="takeover_unfinished" if legacy_entries(self.hass) else "takeover_gone")
+        if user_input is not None:
+            old = pending.get(user_input.get(CONF_TAKEN_OVER_FROM, next(iter(pending))))
+            if old is None:
+                return self.async_abort(reason="takeover_gone")
+            if any(endpoint(e) == endpoint(old) for e in self._async_current_entries()):
+                return self.async_abort(reason="takeover_duplicate")
+            return self.async_create_entry(
+                title=old.title,
+                data={**old.data, CONF_TAKEN_OVER_FROM: old.entry_id},
+                options=dict(old.options),
+            )
+        fields = {}
+        if len(pending) > 1:
+            fields[vol.Required(CONF_TAKEN_OVER_FROM, default=next(iter(pending)))] = vol.In(
+                {entry_id: e.title for entry_id, e in pending.items()}
+            )
+        return self.async_show_form(
+            step_id="takeover",
+            data_schema=vol.Schema(fields),
+            description_placeholders={"entries": ", ".join(e.title for e in pending.values())},
+        )
 
     @staticmethod
     @callback

@@ -13,12 +13,32 @@
           "unit_id": "Unit ID (Modbus slave address)",
           "mapping_path": "YAML map path (optional)"
         }
+      },
+      "takeover": {
+        "title": "Take over the existing installation",
+        "description": "An inverter set up with version 1.x was found: **{entries}**.\n\nConfirm to take it over. Settings, entity IDs, names, areas, history and long-term statistics stay the same, and the old entry is removed once everything has been moved. Make a backup first.\n\nIf you close this window, nothing changes. Another inverter can be added after the takeover.",
+        "data": {
+          "taken_over_from": "Entry to take over"
+        }
+      },
+      "restore": {
+        "title": "Restore the deleted installation",
+        "description": "Home Assistant still remembers the entities of a deleted version 1.x installation. Restoring them gives them back their entity IDs, names and areas, so history and statistics continue.\n\nTurn this off if you are setting up a different inverter.",
+        "data": {
+          "restore": "Restore the old entities",
+          "restored_from": "Deleted installation (date, number of entities, examples)"
+        }
       }
     },
     "error": {
       "cannot_connect": "Cannot connect to the inverter. Check host and port.",
       "no_response": "Connected, but no response from this unit ID. Check the unit ID.",
       "invalid_input": "Invalid input values."
+    },
+    "abort": {
+      "takeover_unfinished": "The takeover has been started but is not finished. Open the Growatt MOD/MID Modbus TCP integration, read the error shown there and reload the entry to try again. The old entry still has its entities; do not delete it.",
+      "takeover_gone": "The entry from version 1.x no longer exists.",
+      "takeover_duplicate": "This inverter has already been added as a new entry. Delete that new entry (not the old one), then add the integration again to take over the old entry with its history."
     }
   },
   "options": {
@@ -38,6 +58,19 @@
     },
     "error": {
       "invalid_input": "Invalid input values."
+    }
+  },
+  "issues": {
+    "renamed_actions": {
+      "title": "Growatt: actions have a new name",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Growatt: actions have a new name",
+            "description": "The old installation has been taken over. Entities keep their IDs, but actions now start with `{new}.` instead of `{old}.`.\n\nIf your automations, scripts or dashboards call `{old}.write_register`, `{old}.write_registers`, `{old}.write_u32` or `{old}.log_mapping`, change them to `{new}.…`. Until then these calls fail.\n\nIf the folder `custom_components/{old}` still exists, you can delete it.\n\nSubmit once you have checked this."
+          }
+        }
+      }
     }
   }
 }

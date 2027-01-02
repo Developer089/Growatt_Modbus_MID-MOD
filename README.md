@@ -11,6 +11,9 @@ Local Home Assistant integration for **Growatt MOD / MID TL3-XH three-phase hybr
 
 > This is a **custom repository**. It is not in the default catalog, so you add it by link — see [Installation](#installation).
 
+> [!WARNING]
+> **Upgrading from 1.x? Do not uninstall it and do not delete its entry first**, even if the Marketplace tells you to: that deletes your entities. Make a backup, follow [Upgrading from 1.x to 2.0](#upgrading-from-1x-to-20), and confirm **Take over** after the restart. Without that step the new version records nothing.
+
 ## Smarter control with SolarML (pilot program)
 
 SolarML is an add-on for Home Assistant that plans and controls your battery, inverter, EV charger and water heating from the PV forecast, your household consumption and electricity prices. For Growatt MOD / MID TL3-XH inverters it currently talks to the inverter over its own Modbus TCP connection, not through this integration's entities: it plans charging from the grid, holding the battery and exporting through the inverter's Battery First and Grid First time windows. Reading is verified on a MOD TL3-XH with an APX battery; control is still being validated. This integration stays fully usable without SolarML.
@@ -104,16 +107,27 @@ Open the integration and select **Configure**. The entry reloads when you save.
 
 ### Upgrading from 1.x to 2.0
 
-Version 2.0.0 renames the integration's domain from `growatt_modbus` to `growatt_mid_mod`, because other Growatt integrations already use the old name. Home Assistant treats it as a new integration, so the inverter has to be added again:
+> **Do not delete the old entry and do not uninstall version 1.x first.** Your entity IDs, names and areas belong to it. After the update you have to confirm one step yourself: **Add Integration ▸ Take over**.
 
-1. Note your settings: device name, host, port, unit ID, scan interval, map path and options, and any entities you renamed, enabled or disabled.
-2. Delete the old entry under **Settings ▸ Devices & Services**. Do not keep both, or two integrations will poll the same gateway.
-3. Install 2.0.0. If the folder `/config/custom_components/growatt_modbus` is still there and no other integration uses it, delete it.
-4. **Restart Home Assistant** and add **Growatt MOD/MID Modbus TCP** again with the same device name.
-5. Check that the entity IDs match the ones in your dashboards and automations, and repeat your changes to entities.
-6. In automations and scripts, change the actions `growatt_modbus.…` to `growatt_mid_mod.…`. In the logger configuration, use `custom_components.growatt_mid_mod`.
+Version 2.0.0 renames the integration's domain from `growatt_modbus` to `growatt_mid_mod`, because other Growatt integrations already use the old name. The new version takes over the old installation: entity IDs, names, areas, disabled entities, settings, history, long-term statistics and the Energy dashboard stay as they are.
 
-A custom register map keeps working; enter its path again.
+1. **Make a backup**: **Settings ▸ System ▸ Backups**, including the database if you have the choice.
+2. Get 2.0.0 into `/config/custom_components/growatt_mid_mod/`. Leave the folder `growatt_modbus` in place.
+   - **HACS** (Home Assistant before 2026.11): update as usual.
+   - **Copied by hand**: see [Manual installation](#manual-installation).
+   - **Marketplace** (Home Assistant 2026.11 and newer): the Marketplace refuses this update because the domain changed, and tells you to uninstall and install again. **Do not do that yet**, it would delete your entities. Copy version 2.0.0 by hand, see [Manual installation](#manual-installation), and continue here.
+3. **Restart Home Assistant.**
+4. Go to **Settings ▸ Devices & Services ▸ Add Integration**, choose **Growatt MOD/MID Modbus TCP** and confirm **Take over the existing installation**. You do not enter anything. With several inverters, repeat this step for each one.
+5. In automations, scripts and dashboards, change the actions `growatt_modbus.…` to `growatt_mid_mod.…`. A notice under **Settings ▸ System ▸ Repairs** reminds you. The old names stop working with the takeover. In the logger configuration, use `custom_components.growatt_mid_mod`.
+6. Delete the folder `/config/custom_components/growatt_modbus`. If you use the Marketplace, uninstall the old version there instead, now that nothing uses it, then install the repository again to get future updates. Your new entry stays.
+
+**Between the restart and the takeover:** as long as the folder `growatt_modbus` is there, version 1.x keeps recording until you confirm. If the folder is gone, **nothing is recorded until the takeover**. Home Assistant then also reports that the integration `growatt_modbus` was not found and offers to remove its entry: **do not remove it**, do step 4 instead. Energy counted by the inverter in the meantime is not lost, it is added with the next reading.
+
+**If something goes wrong:** closing the dialog changes nothing. If the takeover fails, everything is put back, the old entry keeps working and the new entry shows the reason; reload it to try again. You can also delete the new entry and start over.
+
+**Going back to 1.x** after a takeover: restore the backup from step 1. Installing 1.x again without the backup creates new entities. Data recorded after the backup is lost if your database is part of it.
+
+**If you have already deleted the old entry or uninstalled 1.x:** history and statistics are still there, stored under the entity IDs. Add the integration again within 30 days and enter your connection details and the same device name. On Home Assistant 2025.7 and newer the setup then offers to **restore the deleted installation**: entities get their old IDs, names and areas back. The name and area of the device itself, the options and automations that use the *device* have to be set again. On older versions, or after 30 days, rename the entities back to their old IDs by hand.
 
 ### Upgrading from older versions
 
