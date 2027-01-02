@@ -12,7 +12,7 @@ Local Home Assistant integration for **Growatt MOD / MID TL3-XH three-phase hybr
 > This is a **custom repository**. It is not in the default catalog, so you add it by link — see [Installation](#installation).
 
 > [!WARNING]
-> **Upgrading from 1.x? Do not uninstall it and do not delete its entry first**, even if the Marketplace tells you to: that deletes your entities. Make a backup, follow [Upgrading from 1.x to 2.0](#upgrading-from-1x-to-20), and confirm **Take over** after the restart. Without that step the new version records nothing.
+> **Upgrading from 1.x? Do not update through HACS or the Marketplace, do not uninstall it and do not delete its entry first**, even if the Marketplace tells you to: uninstalling deletes your entities. Make a backup, follow [Upgrading from 1.x to 2.0](#upgrading-from-1x-to-20), and confirm **Take over** after the restart. Without that step the new version records nothing.
 
 ## Smarter control with SolarML (pilot program)
 
@@ -111,15 +111,18 @@ Open the integration and select **Configure**. The entry reloads when you save.
 
 Version 2.0.0 renames the integration's domain from `growatt_modbus` to `growatt_mid_mod`, because other Growatt integrations already use the old name. The new version takes over the old installation: entity IDs, names, areas, disabled entities, settings, history, long-term statistics and the Energy dashboard stay as they are.
 
-1. **Make a backup**: **Settings ▸ System ▸ Backups**, including the database if you have the choice.
-2. Get 2.0.0 into `/config/custom_components/growatt_mid_mod/`. Leave the folder `growatt_modbus` in place.
-   - **HACS** (Home Assistant before 2026.11): update as usual.
-   - **Copied by hand**: see [Manual installation](#manual-installation).
-   - **Marketplace** (Home Assistant 2026.11 and newer): the Marketplace refuses this update because the domain changed, and tells you to uninstall and install again. **Do not do that yet**, it would delete your entities. Copy version 2.0.0 by hand, see [Manual installation](#manual-installation), and continue here.
+1. **Make a backup**: **Settings ▸ System ▸ Backups**, including the database. If your database runs on another machine (for example MariaDB), back it up there.
+2. **Copy the new folder by hand**, also if you use HACS or the Marketplace: download `growatt_mid_mod.zip` from the [release](https://github.com/Developer089/Growatt_Modbus_MID-MOD/releases/tag/v2.0.0) and unpack it into `/config/custom_components/growatt_mid_mod/`. Leave the folder `growatt_modbus` in place. Do not update through HACS or the Marketplace yet. The Marketplace (Home Assistant 2026.11 and newer) refuses this update because the domain changed, and tells you to uninstall and install again. **Do not do that**, it would delete your entities.
 3. **Restart Home Assistant.**
 4. Go to **Settings ▸ Devices & Services ▸ Add Integration**, choose **Growatt MOD/MID Modbus TCP** and confirm **Take over the existing installation**. You do not enter anything. With several inverters, repeat this step for each one.
-5. In automations, scripts and dashboards, change the actions `growatt_modbus.…` to `growatt_mid_mod.…`. A notice under **Settings ▸ System ▸ Repairs** reminds you. The old names stop working with the takeover. In the logger configuration, use `custom_components.growatt_mid_mod`.
-6. Delete the folder `/config/custom_components/growatt_modbus`. If you use the Marketplace, uninstall the old version there instead, now that nothing uses it, then install the repository again to get future updates. Your new entry stays.
+5. **Check** that your entities have the same IDs and current values, and that the statistics and the Energy dashboard continue.
+6. In automations, scripts and dashboards, change the actions `growatt_modbus.…` to `growatt_mid_mod.…`. A notice under **Settings ▸ System ▸ Repairs** reminds you. The old names stop working with the takeover. In the logger configuration, use `custom_components.growatt_mid_mod`.
+7. **Only then remove the old version:**
+   - **Copied by hand**: delete the folder `/config/custom_components/growatt_modbus`.
+   - **HACS**: do not use *Remove*. Update to 2.0.0 in HACS now, then delete the folder `growatt_modbus` by hand.
+   - **Marketplace**: uninstall the old version there, now that nothing uses it, then install the repository again to get future updates. Your new entry stays.
+
+The upgrade was tested with a simulated inverter, not with a real one. The steps for HACS and the Marketplace come from reading their source code and have not been tried.
 
 **Between the restart and the takeover:** as long as the folder `growatt_modbus` is there, version 1.x keeps recording until you confirm. If the folder is gone, **nothing is recorded until the takeover**. Home Assistant then also reports that the integration `growatt_modbus` was not found and offers to remove its entry: **do not remove it**, do step 4 instead. Energy counted by the inverter in the meantime is not lost, it is added with the next reading.
 
